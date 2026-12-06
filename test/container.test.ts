@@ -19,7 +19,15 @@ function fakeCtx(dbPath: string): RuntimeContext {
       },
     },
     model: { list: async () => [] },
-    session: { prompt: async () => undefined },
+    session: {
+      prompt: async () => undefined,
+      instructions: {
+        entry: {
+          put: async () => undefined,
+          remove: async () => undefined,
+        },
+      },
+    },
     command: { transform: async () => undefined },
   }
 }

@@ -227,6 +227,18 @@ export const UI_HTML = `<!doctype html>
       html += '<div class="sub" style="margin-top:6px">window billed input: ' + fmt(b.totalBilled) + ' tokens · traceable (est): ' + fmt(b.attributedTotal) + ' (' + Math.round(100 * b.attributedShare) + '%)</div>';
     }
 
+    html += "<h2>Live Nudges</h2>";
+    var nudges = (state.data.nudges || []);
+    if (!nudges.length) html += '<div class="sub">none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false)</div>';
+    else {
+      html += nudges.map(function (n) {
+        var dt = n.time - a.session.timeCreated;
+        return '<div class="smell ' + (n.removedAt ? 'medium' : 'high') + '" style="border-left-color:' + (n.removedAt ? 'var(--green)' : 'var(--amber)') + '">' +
+          '<div class="k">' + esc(n.kind) + ' · +' + Math.round(dt / 1000) + 's' + (n.removedAt ? ' · cleared' : ' · active') + '</div>' +
+          '<div class="det">' + esc(n.text) + '</div></div>';
+      }).join("");
+    }
+
     html += "<h2>Prompt Mutations</h2>";
     var muts = (state.data.mutations || []);
     if (!muts.length) html += '<div class="sub">no instruction/config/model/mcp changes recorded in this session</div>';

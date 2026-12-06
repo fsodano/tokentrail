@@ -4,22 +4,28 @@ import type { AnalyzeSession } from "../../application/use-cases/analyze-session
 import type { SessionTrace, Compaction } from "../../domain/entities/trace.ts"
 import type { PromptMutation } from "../../domain/entities/mutation.ts"
 
+export type NudgeView = { time: number; kind: string; text: string; removedAt?: number }
+
 export type AnalysisResponse = {
   analysis: Awaited<ReturnType<AnalyzeSession["execute"]>>
   compactions: Pick<Compaction, "seq" | "reason" | "timeEnded">[]
   mutations: PromptMutation[]
+  nudges: NudgeView[]
 }
 
 export class AnalysisController implements Controller {
   private readonly analyzeSession: AnalyzeSession
   private readonly getTrace: (sessionID: string) => Promise<SessionTrace | undefined>
+  private readonly listNudges: (sessionID: string) => Promise<NudgeView[]>
 
   constructor(
     analyzeSession: AnalyzeSession,
     getTrace: (sessionID: string) => Promise<SessionTrace | undefined>,
+    listNudges: (sessionID: string) => Promise<NudgeView[]>,
   ) {
     this.analyzeSession = analyzeSession
     this.getTrace = getTrace
+    this.listNudges = listNudges
   }
 
   matches(request: HttpRequest): boolean {
@@ -32,10 +38,12 @@ export class AnalysisController implements Controller {
     const analysis = await this.analyzeSession.execute({ sessionID })
     if (!analysis) return notFound(`no trace for session ${sessionID}`)
     const trace = await this.getTrace(sessionID)
+    const nudges = await this.listNudges(sessionID)
     return ok({
       analysis,
       compactions: (trace?.compactions ?? []).map((c) => ({ seq: c.seq, reason: c.reason, timeEnded: c.timeEnded })),
       mutations: trace?.mutations ?? [],
+      nudges,
     } satisfies AnalysisResponse)
   }
 }
