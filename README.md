@@ -34,11 +34,21 @@ shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative 
 
 **Subagent visibility** — background sessions arrive with `parentID`; they nest under the parent session in the UI, so parallel worktree/subagent spend never hides.
 
+**Closed loop (utopia, phase 2)** — live mid-session **nudges** (thrash / re-read / edit-loop thresholds inject a session instruction entry at the next step boundary, cleared at run end), **Context Blame** ("40% of the last N steps' input tokens trace back to shell (cat big.log)"), a **prompt-mutation timeline** correlated with Cache Cliffs, an **across-sessions** dashboard (recurring-trap clusters, model routing with conservative cheaper-tier flags, smell heatmap), and a **git ROI seed** (working-tree snapshot at run end).
+
 **Wasted Burn** — spend on steps a [revert](https://opencode.ai/docs) later rolled back is summed separately (revert committed → every step after that point was undone).
 
-**Day-1 loop closure: `/tokentrail-fix`** — run it in any session (optionally `/tokentrail-fix 2` to pick smell #2). TokenTrail feeds the session's top smell back to the model and asks for exactly **3 lines of AGENTS.md patch**. The UI's *patch AGENTS.md* button does the same from the browser: it queues the prompt into the live session.
+**Day-1 loop closure: `/tokentrail-fix` + `/tokentrail-apply`** — run `/tokentrail-fix` in any session (optionally `/tokentrail-fix 2` to pick smell #2). TokenTrail feeds the session's top smell back to the model and asks for exactly **3 lines of AGENTS.md patch**. `/tokentrail-apply` then extracts that bare patch reply and appends it to your project's `AGENTS.md` (explicit user command only). The UI's *patch AGENTS.md* button queues the same prompt from the browser. Note: if the model writes the rules into AGENTS.md itself during the apply turn, that also closes the loop — the extractor only appends when it finds a strict bare 3-line reply, so content is never written twice.
+
+**Live mid-session nudges** (utopia pillar 3) — the plugin watches tool events live: 3 consecutive shell failures, 3 repeats of one command, 3 reads of one file, or 3 edits of one file each inject a nudge into the session as an instruction entry (announced to the model at the next step boundary), cleared at the end of the run. Every nudge is audited in the db and shown in the UI. Disable with `options.nudges: false`.
+
+**Context Blame** (utopia pillar 1) — the UI attributes the last 9 steps' billed input to its origin ("40% of the last 7 steps' input tokens trace back to shell (cat big.log), first returned in Step 1"), and a prompt-mutation timeline (instructions/config/model/agent/MCP changes) lets Cache Cliff findings name the nearest mutation that likely broke caching.
+
+**Across sessions** (utopia pillars 2+3, across-session half) — the dashboard tab clusters recurring token traps across sessions ("thrash loop around `sh failing.sh`, 7 sessions"), aggregates observed spend per agent+model with conservative cheaper-tier flags, and renders a per-session smell heatmap.
 
 **`npx tokentrail`** — offline dark viewer for `~/.tokentrail/traces.db` when OpenCode isn't running.
+
+
 
 ## Options
 
