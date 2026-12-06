@@ -18,6 +18,8 @@ import { BuildAgentsPatchUseCase } from "../application/use-cases/build-agents-p
 import { SessionsController } from "../presentation/controllers/sessions-controller.ts"
 import { AnalysisController } from "../presentation/controllers/analysis-controller.ts"
 import { PatchController } from "../presentation/controllers/patch-controller.ts"
+import { OverviewController } from "../presentation/controllers/overview-controller.ts"
+import { BuildOverviewUseCase } from "../application/use-cases/overview.ts"
 import type { TraceRepository } from "../application/ports/trace-repository.ts"
 
 /** Structural view of the OpenCode V2 plugin context. */
@@ -86,6 +88,7 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   const analyzeSession = new AnalyzeSessionUseCase(repo, new OpencodePriceProvider(() => ctx.model.list()))
   const listSessions = new ListSessionsUseCase(repo)
   const buildPatch = new BuildAgentsPatchUseCase(analyzeSession)
+  const buildOverview = new BuildOverviewUseCase(repo, analyzeSession)
   const prompter = new OpencodeSessionPrompter((input) => ctx.session.prompt(input))
 
   // presentation
@@ -95,6 +98,7 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
       repo.listNudges(sessionID),
     ),
     new PatchController(buildPatch, prompter),
+    new OverviewController(buildOverview),
   ]
 
   // UI server (another instance may already hold the port; traces still land in the shared db)
