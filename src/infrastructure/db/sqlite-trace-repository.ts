@@ -15,6 +15,7 @@ import type {
   UserPrompt,
   TokenUsage,
 } from "../../domain/entities/trace.ts"
+import type { PromptMutation } from "../../domain/entities/mutation.ts"
 import { emptyTokens } from "../../domain/entities/trace.ts"
 import type { TraceRepository } from "../../application/ports/trace-repository.ts"
 
@@ -120,6 +121,13 @@ CREATE TABLE IF NOT EXISTS prompts (
   time INTEGER NOT NULL,
   PRIMARY KEY (session_id, inbox_id)
 );
+CREATE TABLE IF NOT EXISTS mutations (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  time INTEGER NOT NULL,
+  detail TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns (session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_tools_session ON tool_calls (session_id, message_id);
 `
@@ -222,6 +230,22 @@ export class SqliteTraceRepository implements TraceRepository {
       children: this.db
         .all<Record<string, unknown>>(`SELECT * FROM sessions WHERE parent_id = ? ORDER BY time_created`, [sessionID])
         .map(sessionFrom),
+      mutations: this.db
+        .all<Record<string, unknown>>(
+          `SELECT * FROM mutations WHERE session_id = ?
+             OR (session_id = '' AND time >= ? AND time <= ?)
+           ORDER BY time`,
+          [sessionID, sessionFrom(sess).timeCreated - 60_000, sessionFrom(sess).timeUpdated + 60_000],
+        )
+        .map(
+          (r): PromptMutation => ({
+            id: String(r.id),
+            sessionID: String(r.session_id),
+            kind: String(r.kind) as PromptMutation["kind"],
+            time: num(r.time),
+            detail: str(r.detail),
+          }),
+        ),
     }
   }
 
@@ -398,6 +422,17 @@ export class SqliteTraceRepository implements TraceRepository {
       row.inboxID,
       row.time,
     ])
+  }
+
+  async upsertMutation(row: PromptMutation): Promise<void> {
+    this.db.run(
+      `INSERT INTO mutations (id, session_id, kind, time, detail) VALUES (?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET
+         kind = COALESCE(excluded.kind, kind),
+         time = COALESCE(excluded.time, time),
+         detail = COALESCE(excluded.detail, detail)`,
+      [row.id, row.sessionID, row.kind, row.time, row.detail ?? null],
+    )
   }
 
   async close(): Promise<void> {

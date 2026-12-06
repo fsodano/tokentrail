@@ -227,6 +227,16 @@ export const UI_HTML = `<!doctype html>
       html += '<div class="sub" style="margin-top:6px">window billed input: ' + fmt(b.totalBilled) + ' tokens · traceable (est): ' + fmt(b.attributedTotal) + ' (' + Math.round(100 * b.attributedShare) + '%)</div>';
     }
 
+    html += "<h2>Prompt Mutations</h2>";
+    var muts = (state.data.mutations || []);
+    if (!muts.length) html += '<div class="sub">no instruction/config/model/mcp changes recorded in this session</div>';
+    else {
+      html += muts.slice(-12).map(function (m) {
+        var dt = m.time - a.session.timeCreated;
+        return '<div class="compaction" style="border-color:#155e75;color:var(--accent)">✎ ' + esc(m.kind) + (m.detail ? " · " + esc(m.detail) : "") + ' · +' + Math.round(dt / 1000) + 's</div>';
+      }).join(" ");
+    }
+
     html += "<h2>Turn Waterfall</h2>";
     html += waterfall(a);
     $("main").innerHTML = html;

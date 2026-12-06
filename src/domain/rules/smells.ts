@@ -4,6 +4,8 @@
 import { estimateTokens } from "./estimate.ts"
 import { computeDelta } from "./delta.ts"
 import { computeBlame } from "./blame.ts"
+import { nearestMutationBefore } from "../entities/mutation.ts"
+import type { PromptMutation } from "../entities/mutation.ts"
 import type { Compaction, ToolCall, Turn } from "../entities/trace.ts"
 import type { TokenSmell } from "../entities/smell.ts"
 import {
@@ -146,11 +148,26 @@ export function analyze(
   turns: Turn[],
   toolCalls: ToolCall[],
   compactions: Compaction[],
-  opts: { auxCost?: number; revertedCost?: number; inputPricePerToken?: number } = {},
+  opts: {
+    auxCost?: number
+    revertedCost?: number
+    inputPricePerToken?: number
+    mutations?: PromptMutation[]
+  } = {},
 ): import("../entities/smell.ts").SessionAnalysis {
   const delta = computeDelta(turns, toolCalls, compactions, opts.inputPricePerToken)
   const blame = computeBlame(turns, toolCalls, compactions)
   const cliff = findCacheCliffs(turns)
+  if (cliff && cliff.kind === "cache_cliff") {
+    const turn = turns.find((t) => t.messageID === cliff.evidence.messageID)
+    const at = turn?.timeStarted ?? turn?.timeEnded
+    const mutation = at ? nearestMutationBefore(at, opts.mutations ?? []) : undefined
+    if (mutation) {
+      const seconds = Math.max(0, Math.round(((at ?? 0) - mutation.time) / 1000))
+      cliff.detail += ` Nearest prompt mutation ${seconds}s earlier: ${mutation.detail ?? mutation.kind}.`
+      ;(cliff.evidence as { mutation?: string }).mutation = mutation.id
+    }
+  }
   const smells = [...findThrashLoops(toolCalls), ...findContextBombs(toolCalls), ...(cliff ? [cliff] : [])]
   const severityOrder = { high: 0, medium: 1 }
   smells.sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity])

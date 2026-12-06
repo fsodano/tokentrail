@@ -2,6 +2,8 @@
 // others later) maps its own telemetry onto these shapes via an ingestion
 // adapter, and everything inside the domain speaks only these.
 
+import type { PromptMutation } from "./mutation.ts"
+
 export type TokenUsage = {
   /** Uncached prompt tokens, billed at full input price. */
   input: number
@@ -124,4 +126,5 @@ export type SessionTrace = {
   reverts: Revert[]
   prompts: UserPrompt[]
   children: Session[]
+  mutations: PromptMutation[]
 }

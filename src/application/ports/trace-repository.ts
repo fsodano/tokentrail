@@ -1,18 +1,8 @@
 // Port: persistence of traces. Implemented in infrastructure/db; consumed by
 // use cases (reads) and ingestion adapters (writes).
 
-import type {
-  Session,
-  SessionSummary,
-  SessionTrace,
-  Turn,
-  ToolCall,
-  Compaction,
-  AuxUsage,
-  Run,
-  Revert,
-  UserPrompt,
-} from "../../domain/entities/trace.ts"
+import type { Session, SessionSummary, SessionTrace, Turn, ToolCall, Compaction, AuxUsage, Run, Revert, UserPrompt } from "../../domain/entities/trace.ts"
+import type { PromptMutation } from "../../domain/entities/mutation.ts"
 
 export interface TraceRepository {
   // reads
@@ -29,6 +19,7 @@ export interface TraceRepository {
   recordRun(row: Run): Promise<void>
   recordRevert(row: Revert): Promise<void>
   recordPrompt(row: UserPrompt): Promise<void>
+  upsertMutation(row: PromptMutation): Promise<void>
 
   close(): Promise<void>
 }
