@@ -35,19 +35,44 @@ function fakeCtx(dbPath: string): RuntimeContext {
   }
 }
 
+async function healthy(port: number): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`)
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+async function waitForHealth(port: number, timeoutMs = 6000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await healthy(port)) return true
+    await Bun.sleep(100)
+  }
+  return false
+}
+
 describe("container lifecycle", () => {
-  test("a disposed instance frees the UI port for the next instance (reload safety)", async () => {
+  test("a disposed instance frees the UI port and waiting instances rebind", async () => {
     const first = await buildContainer(fakeCtx(join(dir, "a.db")))
     expect(first.ui?.port).toBe(PORT)
+    expect(await healthy(PORT)).toBe(true)
 
-    // a second instance on the same port must not steal it
+    // a second instance on the same port must not steal it, but it waits
     const second = await buildContainer(fakeCtx(join(dir, "b.db")))
-    expect(second.ui).toBeUndefined()
+    expect(second.ui?.port).toBe(PORT)
+    expect(await healthy(PORT)).toBe(true)
 
-    // dispose the first: port must become available again (plugin reload path)
+    // dispose the first: the surviving instance must take the port over, or
+    // the dashboard stays down after every project switch
     await first.dispose()
+    expect(await waitForHealth(PORT)).toBe(true)
+
+    // a third instance still returns a handle instead of crashing
     const third = await buildContainer(fakeCtx(join(dir, "c.db")))
     expect(third.ui?.port).toBe(PORT)
+
     await third.dispose()
     await second.dispose()
   })
