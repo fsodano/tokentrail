@@ -10,6 +10,15 @@ import path from "node:path"
 const PORT = Number(process.env.TOKENTRAIL_PORT || 4319)
 const DB = process.env.TOKENTRAIL_DB || path.join(os.homedir(), ".tokentrail", "traces.db")
 
+let DatabaseSync
+try {
+  ;({ DatabaseSync } = await import("node:sqlite"))
+} catch (err) {
+  console.error(`tokentrail: node:sqlite is unavailable (${err && err.message ? err.message : err})`)
+  console.error("tokentrail viewer requires Node >= 22.5.")
+  process.exit(1)
+}
+
 let db
 try {
   db = openDb(DB)
@@ -38,7 +47,6 @@ function send(res, status, type, body) {
 }
 
 function openDb(file) {
-  const DatabaseSync = requireSqlite()
   const db = new DatabaseSync(file)
   return {
     sessions() {
@@ -58,15 +66,6 @@ function openDb(file) {
       const tools = db.prepare(`SELECT * FROM tool_calls WHERE session_id = ? ORDER BY rowid`).all(id)
       return { session, turns, tools }
     },
-  }
-}
-
-function requireSqlite() {
-  try {
-    return require("node:sqlite").DatabaseSync
-  } catch {
-    console.error("tokentrail: node:sqlite requires Node >= 22.5")
-    process.exit(1)
   }
 }
 
