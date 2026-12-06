@@ -1,0 +1,106 @@
+// Composition root: the only layer that knows every concrete adapter. It
+// wires ports to implementations and starts the runtime-facing pieces
+// (event ingestion, UI server, command). OpenCode-specific context arrives
+// through a structural interface so nothing here imports runtime internals.
+
+import { homedir } from "node:os"
+import { resolve } from "node:path"
+import { SqliteTraceRepository } from "../infrastructure/db/sqlite-trace-repository.ts"
+import { OpencodeV2Ingestion } from "../infrastructure/opencode/ingestion.ts"
+import { OpencodePriceProvider } from "../infrastructure/opencode/price-provider.ts"
+import { OpencodeSessionPrompter } from "../infrastructure/opencode/session-prompter.ts"
+import { registerTokentrailFixCommand } from "../infrastructure/opencode/command.ts"
+import { serveUi, type UiServer } from "../infrastructure/http/server.ts"
+import { AnalyzeSessionUseCase } from "../application/use-cases/analyze-session.ts"
+import { ListSessionsUseCase } from "../application/use-cases/list-sessions.ts"
+import { BuildAgentsPatchUseCase } from "../application/use-cases/build-agents-patch.ts"
+import { SessionsController } from "../presentation/controllers/sessions-controller.ts"
+import { AnalysisController } from "../presentation/controllers/analysis-controller.ts"
+import { PatchController } from "../presentation/controllers/patch-controller.ts"
+import type { TraceRepository } from "../application/ports/trace-repository.ts"
+
+/** Structural view of the OpenCode V2 plugin context. */
+export type RuntimeContext = {
+  app: { version: string }
+  options: unknown
+  event: { subscribe: (options: { types: string[]; signal: AbortSignal }) => AsyncIterable<unknown> }
+  model: { list: () => Promise<unknown> }
+  session: { prompt: (input: Record<string, unknown>) => Promise<unknown> }
+  command: { transform: (cb: (editor: unknown) => void) => Promise<void> }
+}
+
+export type Container = {
+  dbPath: string
+  port: number
+  ui?: UiServer
+  dispose(): Promise<void>
+}
+
+export type TokentrailOptions = {
+  port?: number
+  dbPath?: string
+}
+
+const DEFAULT_PORT = 4319
+const DEFAULT_DB = "~/.tokentrail/traces.db"
+
+export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
+  const options = (typeof ctx.options === "object" && ctx.options !== null ? ctx.options : {}) as TokentrailOptions
+  const dbPath = resolve(options.dbPath ?? DEFAULT_DB.replace("~", homedir()))
+  const port = options.port ?? DEFAULT_PORT
+  const log = (line: string) => console.error(line)
+
+  const repo: TraceRepository = await SqliteTraceRepository.open(dbPath)
+
+  // ingestion: V2 event stream -> trace repository
+  const ingestion = new OpencodeV2Ingestion(repo)
+  const controller = new AbortController()
+  const pump = (async () => {
+    for await (const event of ctx.event.subscribe({
+      types: [...ingestion.eventTypes()],
+      signal: controller.signal,
+    })) {
+      await ingestion.handle(event as { type: string; created: number; data: Record<string, unknown> })
+    }
+  })()
+  pump.catch((err) => {
+    if (!controller.signal.aborted) log(`[tokentrail] event stream stopped: ${describe(err)}`)
+  })
+
+  // use cases
+  const analyzeSession = new AnalyzeSessionUseCase(repo, new OpencodePriceProvider(() => ctx.model.list()))
+  const listSessions = new ListSessionsUseCase(repo)
+  const buildPatch = new BuildAgentsPatchUseCase(analyzeSession)
+  const prompter = new OpencodeSessionPrompter((input) => ctx.session.prompt(input))
+
+  // presentation
+  const controllers = [
+    new SessionsController(listSessions, { version: ctx.app.version, port, dbPath }),
+    new AnalysisController(analyzeSession, (sessionID) => repo.getTrace(sessionID)),
+    new PatchController(buildPatch, prompter),
+  ]
+
+  // UI server (another instance may already hold the port; traces still land in the shared db)
+  const ui = await serveUi({ port, controllers, log })
+
+  // in-session command
+  await registerTokentrailFixCommand(
+    (cb) => ctx.command.transform(cb as (editor: unknown) => void),
+    buildPatch,
+    prompter,
+  )
+
+  return {
+    dbPath,
+    port,
+    ui,
+    async dispose(): Promise<void> {
+      controller.abort()
+      await repo.close()
+    },
+  }
+}
+
+function describe(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
