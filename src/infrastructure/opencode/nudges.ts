@@ -38,7 +38,8 @@ export class NudgeEngine {
       switch (event.type) {
         case "session.created":
         case "session.execution.started":
-          if (!this.trackers.has(sessionID)) this.trackers.set(sessionID, createNudgeTracker())
+          // every run starts with fresh counters
+          this.trackers.set(sessionID, createNudgeTracker())
           return
         case "session.tool.input.started":
           this.toolNames.set(`${sessionID}:${str(event.data.id)}`, str(event.data.name) ?? "tool")
@@ -54,7 +55,12 @@ export class NudgeEngine {
         case "session.tool.failed":
           await this.observe(sessionID, str(event.data.id), "failed", event)
           return
+        case "session.execution.succeeded":
+        case "session.execution.failed":
+        case "session.execution.interrupted":
         case "session.idle":
+          // headless runs never emit session.idle; the execution.* events are
+          // the reliable end-of-run markers
           await this.settle(sessionID, num(event.created))
           return
       }
