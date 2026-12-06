@@ -1,0 +1,159 @@
+// The three deterministic Token Smell rules. Each takes plain trace data and
+// returns explainable findings; no repository or runtime access lives here.
+
+import { estimateTokens } from "./estimate.ts"
+import { computeDelta } from "./delta.ts"
+import type { Compaction, ToolCall, Turn } from "../entities/trace.ts"
+import type { TokenSmell } from "../entities/smell.ts"
+import {
+  CACHE_CLIFF_DROP,
+  CACHE_CLIFF_MIN_PROMPT,
+  CONTEXT_BOMB_SEVERE,
+  CONTEXT_BOMB_THRESHOLD,
+  SHELL_TOOLS,
+  THRASH_MIN_CONSECUTIVE,
+} from "../entities/smell.ts"
+
+export function fmtTokens(n: number): string {
+  return Math.round(n).toLocaleString("en-US")
+}
+
+/** Rule 1 — Context Bomb: one tool output adds more than 8k tokens. */
+export function findContextBombs(toolCalls: ToolCall[]): TokenSmell[] {
+  const bombs: TokenSmell[] = []
+  for (const call of toolCalls) {
+    if (call.status === "called") continue
+    const outputTokens = estimateTokens(call.outputText ?? "")
+    if (outputTokens <= CONTEXT_BOMB_THRESHOLD) continue
+    bombs.push({
+      kind: "context_bomb",
+      severity: outputTokens > CONTEXT_BOMB_SEVERE ? "high" : "medium",
+      title: `${call.name} output is ${fmtTokens(outputTokens)} tokens`,
+      detail:
+        `Step ${call.messageID} received an estimated ${fmtTokens(outputTokens)}-token output from ${call.name}` +
+        (call.inputSummary ? ` (${call.inputSummary})` : "") +
+        `. Every later step keeps re-billing it as prompt input.`,
+      evidence: {
+        messageID: call.messageID,
+        toolID: call.toolID,
+        name: call.name,
+        outputTokens,
+        inputSummary: call.inputSummary,
+      },
+    })
+  }
+  return bombs.sort((a, b) => {
+    const av = a.kind === "context_bomb" ? a.evidence.outputTokens : 0
+    const bv = b.kind === "context_bomb" ? b.evidence.outputTokens : 0
+    return bv - av
+  })
+}
+
+/** Rule 2 — Thrash Loop: 3+ consecutive shell calls fail or repeat the same command. */
+export function findThrashLoops(toolCalls: ToolCall[]): TokenSmell[] {
+  const loops: TokenSmell[] = []
+  const window: ToolCall[] = []
+  const counts = new Map<string, number>()
+  let reported = new Set<string>()
+
+  const flush = () => {
+    if (window.length < THRASH_MIN_CONSECUTIVE) return
+    const allFailed = window.every((c) => c.status === "failed")
+    const repeated = [...counts.values()].some((n) => n >= THRASH_MIN_CONSECUTIVE)
+    if (!allFailed && !repeated) return
+    const key = window.map((c) => c.toolID).join("|")
+    if (reported.has(key)) return
+    reported.add(key)
+    loops.push({
+      kind: "thrash_loop",
+      severity: "high",
+      title: `Thrash loop: ${window.length} consecutive ${window[0]?.name ?? "shell"} calls`,
+      detail:
+        `${window.length} consecutive failed/repeated ${window[0]?.name ?? "shell"} calls` +
+        (window[0]?.inputSummary ? ` around "${window[0]?.inputSummary}"` : "") +
+        `. Each retry re-bills the whole loop history as prompt input.`,
+      evidence: {
+        messageIDs: [...new Set(window.map((c) => c.messageID))],
+        calls: window.map((c) => ({ name: c.name, inputSummary: c.inputSummary, error: c.error })),
+      },
+    })
+  }
+
+  for (const call of toolCalls) {
+    const isShell = (SHELL_TOOLS as readonly string[]).includes(call.name.toLowerCase())
+    if (isShell) {
+      window.push(call)
+      const key = normalizeCommand(call.inputSummary)
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+      flush()
+    } else if (call.status !== "called") {
+      // any other completed tool call breaks the consecutive run
+      window.length = 0
+      counts.clear()
+    }
+  }
+  return loops
+}
+
+function normalizeCommand(summary?: string): string | undefined {
+  if (!summary) return undefined
+  return summary.replace(/\s+/g, " ").trim().slice(0, 60)
+}
+
+/** Rule 3 — Cache Cliff: cached-input ratio drops by more than 50% mid-session. */
+export function findCacheCliffs(turns: Turn[]): TokenSmell | undefined {
+  let prev: { ratio: number; messageID: string; promptTokens: number } | undefined
+  for (const turn of turns) {
+    const cached = turn.tokens.cacheRead
+    const uncached = turn.tokens.input
+    const promptTokens = cached + uncached
+    if (promptTokens < CACHE_CLIFF_MIN_PROMPT) continue
+    const ratio = cached / promptTokens
+    if (prev && prev.ratio - ratio > CACHE_CLIFF_DROP) {
+      return {
+        kind: "cache_cliff",
+        severity: "medium",
+        title: `Cache cliff: cached input fell ${(prev.ratio * 100).toFixed(0)}% -> ${(ratio * 100).toFixed(0)}%`,
+        detail:
+          `Step ${turn.messageID} billed ${fmtTokens(uncached)} uncached prompt tokens after a ${(
+            prev.ratio * 100
+          ).toFixed(0)}% cached stretch. Something reshaped the prompt: a schema/tool change, an instruction edit, or a mid-session context mutation.`,
+        evidence: { messageID: turn.messageID, beforeRatio: prev.ratio, afterRatio: ratio, promptTokens },
+      }
+    }
+    prev = { ratio, messageID: turn.messageID, promptTokens }
+  }
+  return undefined
+}
+
+/** Full session analysis: delta math + the three smells + roll-up totals. */
+export function analyze(
+  sessionRef: import("../entities/smell.ts").SessionRef,
+  turns: Turn[],
+  toolCalls: ToolCall[],
+  compactions: Compaction[],
+  opts: { auxCost?: number; revertedCost?: number; inputPricePerToken?: number } = {},
+): import("../entities/smell.ts").SessionAnalysis {
+  const delta = computeDelta(turns, toolCalls, compactions, opts.inputPricePerToken)
+  const cliff = findCacheCliffs(turns)
+  const smells = [...findThrashLoops(toolCalls), ...findContextBombs(toolCalls), ...(cliff ? [cliff] : [])]
+  const severityOrder = { high: 0, medium: 1 }
+  smells.sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity])
+
+  return {
+    session: sessionRef,
+    smells,
+    delta,
+    totals: {
+      steps: turns.length,
+      cost: turns.reduce((s, t) => s + t.cost, 0),
+      input: turns.reduce((s, t) => s + t.tokens.input, 0),
+      cached: turns.reduce((s, t) => s + t.tokens.cacheRead, 0),
+      output: turns.reduce((s, t) => s + t.tokens.output, 0),
+      reasoning: turns.reduce((s, t) => s + t.tokens.reasoning, 0),
+      auxCost: opts.auxCost ?? 0,
+      compactionCost: compactions.reduce((s, c) => s + (c.cost ?? 0), 0),
+      revertedCost: opts.revertedCost ?? 0,
+    },
+  }
+}

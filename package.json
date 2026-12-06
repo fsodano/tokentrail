@@ -1,0 +1,27 @@
+{
+  "name": "tokentrail",
+  "version": "0.1.0",
+  "description": "Local token observability for OpenCode V2: turn waterfall, tool context delta, token smells, and one-click AGENTS.md patches.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core/index.ts"
+  },
+  "bin": {
+    "tokentrail": "./bin/tokentrail.js"
+  },
+  "files": ["src", "bin", "README.md"],
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^26",
+    "typescript": "^7"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  }
+}

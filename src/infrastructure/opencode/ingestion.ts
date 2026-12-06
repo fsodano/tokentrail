@@ -1,0 +1,337 @@
+// Ingestion adapter for OpenCode V2: maps the server's public event stream
+// onto the trace repository. This is the only place that knows V2 event
+// shapes; other agent runtimes add their own adapter against the same port.
+
+import type { TraceRepository } from "../../application/ports/trace-repository.ts"
+import type { ToolCall } from "../../domain/entities/trace.ts"
+import { emptyTokens } from "../../domain/entities/trace.ts"
+
+const EVENT_TYPES = [
+  "session.created",
+  "session.renamed",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.step.started",
+  "session.step.first-token",
+  "session.step.ended",
+  "session.step.failed",
+  "session.tool.input.started",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.compaction.started",
+  "session.compaction.ended",
+  "session.compaction.failed",
+  "session.usage.recorded",
+  "session.revert.staged",
+  "session.revert.committed",
+  "session.inbox.delivered",
+] as const
+
+type AnyEvent = {
+  type: string
+  id?: string
+  created: number
+  location?: { directory?: string }
+  data: Record<string, unknown>
+}
+
+export class OpencodeV2Ingestion {
+  private readonly repo: TraceRepository
+  private toolNames = new Map<string, string>()
+
+  constructor(repo: TraceRepository) {
+    this.repo = repo
+  }
+
+  eventTypes(): readonly string[] {
+    return EVENT_TYPES
+  }
+
+  async handle(event: AnyEvent): Promise<void> {
+    try {
+      const sessionID = str(event.data.sessionID)
+      if (!sessionID) return
+      switch (event.type) {
+        case "session.created": {
+          const model = event.data.model as { providerID?: string; id?: string } | undefined
+          await this.repo.upsertSession({
+            sessionID,
+            parentID: str(event.data.parentID),
+            projectID: str(event.data.projectID) ?? str(event.location?.directory),
+            directory: str(event.location?.directory),
+            title: str(event.data.title),
+            agent: str(event.data.agent),
+            providerID: str(model?.providerID),
+            modelID: str(model?.id),
+            source: "opencode",
+            timeCreated: num(event.created),
+            timeUpdated: num(event.created),
+          })
+          return
+        }
+        case "session.renamed":
+          await this.repo.upsertSession({
+            sessionID,
+            source: "opencode",
+            title: str(event.data.title),
+            timeCreated: num(event.created),
+            timeUpdated: num(event.created),
+          })
+          return
+        case "session.execution.started":
+          await this.sessionOutcome(sessionID, event, "started")
+          return
+        case "session.execution.succeeded":
+          await this.sessionOutcome(sessionID, event, "succeeded")
+          return
+        case "session.execution.failed":
+          await this.sessionOutcome(sessionID, event, "failed")
+          await this.repo.recordRun({
+            sessionID,
+            status: "failed",
+            time: num(event.created),
+            error: str((event.data.error as { message?: string })?.message),
+          })
+          return
+        case "session.execution.interrupted":
+          await this.sessionOutcome(sessionID, event, "interrupted")
+          await this.repo.recordRun({ sessionID, status: "interrupted", time: num(event.created) })
+          return
+        case "session.step.started": {
+          const model = event.data.model as { providerID?: string; id?: string } | undefined
+          await this.repo.upsertTurn({
+            sessionID,
+            messageID: str(event.data.assistantMessageID) ?? "",
+            agent: str(event.data.agent),
+            providerID: str(model?.providerID),
+            modelID: str(model?.id),
+            cost: 0,
+            tokens: emptyTokens(),
+            timeStarted: num(event.data.started) || num(event.created),
+            seq: 0,
+          })
+          return
+        }
+        case "session.step.first-token":
+          await this.repo.recordFirstToken(sessionID, str(event.data.assistantMessageID) ?? "", num(event.created))
+          return
+        case "session.step.ended":
+          await this.repo.upsertTurn({
+            sessionID,
+            messageID: str(event.data.assistantMessageID) ?? "",
+            finish: str(event.data.finish),
+            cost: num(event.data.cost),
+            tokens: tokenUsage(event.data.tokens),
+            timeEnded: num(event.created),
+            files: Array.isArray(event.data.files) ? (event.data.files as string[]) : undefined,
+            seq: 0,
+          })
+          return
+        case "session.step.failed": {
+          const err = event.data.error as { message?: string; type?: string } | undefined
+          await this.repo.upsertTurn({
+            sessionID,
+            messageID: str(event.data.assistantMessageID) ?? "",
+            finish: str(event.data.finish) ?? "error",
+            cost: num(event.data.cost),
+            tokens: tokenUsage(event.data.tokens),
+            timeEnded: num(event.created),
+            error: err ? `${err.type ?? "error"}: ${err.message ?? ""}` : "step failed",
+            seq: 0,
+          })
+          return
+        }
+        case "session.tool.input.started":
+          this.toolNames.set(`${sessionID}:${str(event.data.id)}`, str(event.data.name) ?? "tool")
+          return
+        case "session.tool.called":
+          await this.repo.upsertToolCall({
+            sessionID,
+            messageID: str(event.data.assistantMessageID) ?? "",
+            toolID: str(event.data.id) ?? "",
+            name: this.toolName(sessionID, str(event.data.id)),
+            inputSummary: inputSummary(str(event.data.id), event.data.input),
+            status: "called",
+            timeCalled: num(event.created),
+          })
+          return
+        case "session.tool.success":
+          await this.repo.upsertToolCall({
+            sessionID,
+            messageID: str(event.data.assistantMessageID) ?? "",
+            toolID: str(event.data.id) ?? "",
+            name: this.toolName(sessionID, str(event.data.id)),
+            status: "success",
+            outputText: contentText(event.data.content),
+            timeEnded: num(event.created),
+          })
+          return
+        case "session.tool.failed":
+          await this.repo.upsertToolCall({
+            sessionID,
+            messageID: str(event.data.assistantMessageID) ?? "",
+            toolID: str(event.data.id) ?? "",
+            name: this.toolName(sessionID, str(event.data.id)),
+            status: "failed",
+            error: str((event.data.error as { message?: string })?.message) ?? "tool failed",
+            outputText: contentText(event.data.content),
+            timeEnded: num(event.created),
+          })
+          return
+        case "session.compaction.started":
+          await this.repo.upsertCompaction({
+            sessionID,
+            eventID: str(event.id) ?? "",
+            reason: str(event.data.reason),
+            timeStarted: num(event.created),
+            seq: 0,
+          })
+          return
+        case "session.compaction.ended":
+          await this.repo.upsertCompaction({
+            sessionID,
+            eventID: str(event.id) ?? "",
+            reason: str(event.data.reason),
+            timeEnded: num(event.created),
+            cost: num(event.data.cost),
+            tokens: tokenUsage(event.data.tokens),
+            seq: 0,
+          })
+          return
+        case "session.compaction.failed":
+          await this.repo.upsertCompaction({
+            sessionID,
+            eventID: str(event.id) ?? "",
+            reason: str(event.data.reason),
+            timeEnded: num(event.created),
+            cost: num(event.data.cost),
+            tokens: tokenUsage(event.data.tokens),
+            seq: 0,
+          })
+          return
+        case "session.usage.recorded": {
+          const source = str(event.data.source)
+          if (source === "compaction") return // counted via compaction events
+          await this.repo.upsertAuxUsage({
+            sessionID,
+            eventID: str(event.id) ?? "",
+            source: source ?? "aux",
+            cost: num(event.data.cost),
+            tokens: tokenUsage(event.data.tokens),
+          })
+          return
+        }
+        case "session.revert.staged":
+          await this.repo.recordRevert({
+            sessionID,
+            kind: "staged",
+            time: num(event.created),
+            payload: safeJson(event.data.revert),
+          })
+          return
+        case "session.revert.committed":
+          await this.repo.recordRevert({
+            sessionID,
+            kind: "committed",
+            time: num(event.created),
+            toMessageID: str(event.data.to),
+          })
+          return
+        case "session.inbox.delivered":
+          await this.repo.recordPrompt({
+            sessionID,
+            inboxID: str(event.data.inboxID) ?? "",
+            time: num(event.created),
+          })
+          return
+      }
+    } catch (err) {
+      // never let ingestion break the host runtime
+      console.error("[tokentrail] ingestion failed for", event.type, err)
+    }
+  }
+
+  private async sessionOutcome(sessionID: string, event: AnyEvent, outcome: string): Promise<void> {
+    await this.repo.upsertSession({
+      sessionID,
+      source: "opencode",
+      outcome,
+      timeCreated: num(event.created),
+      timeUpdated: num(event.created),
+    })
+    if (outcome === "started") {
+      await this.repo.recordRun({ sessionID, status: "started", time: num(event.created) })
+    } else if (outcome === "succeeded") {
+      await this.repo.recordRun({ sessionID, status: "succeeded", time: num(event.created) })
+    }
+  }
+
+  private toolName(sessionID: string, toolID?: string): string {
+    if (!toolID) return "tool"
+    return this.toolNames.get(`${sessionID}:${toolID}`) ?? "tool"
+  }
+}
+
+function str(v: unknown): string | undefined {
+  return v == null ? undefined : String(v)
+}
+
+function num(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0
+}
+
+function tokenUsage(v: unknown) {
+  const t = (v ?? {}) as Record<string, unknown>
+  const cache = (t.cache ?? {}) as Record<string, unknown>
+  return {
+    input: num(t.input),
+    output: num(t.output),
+    reasoning: num(t.reasoning),
+    cacheRead: num(cache.read),
+    cacheWrite: num(cache.write),
+  }
+}
+
+function contentText(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined
+  let text = ""
+  for (const part of content) {
+    const p = part as { type?: string; text?: string; uri?: string; mime?: string }
+    if (p?.type === "text" && typeof p.text === "string") text += p.text
+    else if (p?.type === "file") text += `\n[file ${p.uri ?? ""} ${p.mime ?? ""}]`
+  }
+  return text || undefined
+}
+
+function inputSummary(toolID: string | undefined, input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined
+  const i = input as Record<string, unknown>
+  const first =
+    str(i.command) ??
+    str(i.filePath) ??
+    str(i.path) ??
+    str(i.pattern) ??
+    str(i.url) ??
+    str(i.query) ??
+    str(i.description) ??
+    str(i.prompt)
+  if (first) return first.replace(/\s+/g, " ").slice(0, 160)
+  try {
+    return JSON.stringify(input).slice(0, 160)
+  } catch {
+    return toolID ? `${toolID} (unprintable input)` : undefined
+  }
+}
+
+function safeJson(v: unknown): string | undefined {
+  try {
+    return v === undefined ? undefined : JSON.stringify(v)
+  } catch {
+    return undefined
+  }
+}
+
+export type { ToolCall }
