@@ -19,7 +19,12 @@ export class GitRoiEngine {
   }
 
   async handle(event: AnyEvent): Promise<void> {
-    if (event.type !== "session.idle") return
+    const endOfRun =
+      event.type === "session.idle" ||
+      event.type === "session.execution.succeeded" ||
+      event.type === "session.execution.failed" ||
+      event.type === "session.execution.interrupted"
+    if (!endOfRun) return
     try {
       const sessionID = str(event.data.sessionID)
       if (!sessionID) return
