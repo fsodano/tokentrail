@@ -16,6 +16,7 @@ import type {
   TokenUsage,
 } from "../../domain/entities/trace.ts"
 import type { PromptMutation } from "../../domain/entities/mutation.ts"
+import type { VcsSnapshot } from "../../domain/entities/trace.ts"
 import { emptyTokens } from "../../domain/entities/trace.ts"
 import type { TraceRepository } from "../../application/ports/trace-repository.ts"
 
@@ -134,6 +135,13 @@ CREATE TABLE IF NOT EXISTS nudges (
   kind TEXT NOT NULL,
   text TEXT NOT NULL,
   removed_at INTEGER,
+  PRIMARY KEY (session_id, time)
+);
+CREATE TABLE IF NOT EXISTS vcs_snapshots (
+  session_id TEXT NOT NULL,
+  time INTEGER NOT NULL,
+  file_count INTEGER NOT NULL,
+  files_json TEXT,
   PRIMARY KEY (session_id, time)
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns (session_id, seq);
@@ -467,6 +475,29 @@ export class SqliteTraceRepository implements TraceRepository {
         text: String(r.text),
         removedAt: opt(r.removed_at),
       }))
+  }
+
+  async recordVcsSnapshot(row: VcsSnapshot): Promise<void> {
+    this.db.run(`INSERT OR REPLACE INTO vcs_snapshots (session_id, time, file_count, files_json) VALUES (?,?,?,?)`, [
+      row.sessionID,
+      row.time,
+      row.fileCount,
+      JSON.stringify(row.files.slice(0, 100)),
+    ])
+  }
+
+  async latestVcsSnapshot(sessionID: string): Promise<VcsSnapshot | undefined> {
+    const r = this.db.get<Record<string, unknown>>(
+      `SELECT * FROM vcs_snapshots WHERE session_id = ? ORDER BY time DESC LIMIT 1`,
+      [sessionID],
+    )
+    if (!r) return undefined
+    return {
+      sessionID,
+      time: num(r.time),
+      fileCount: num(r.file_count),
+      files: safeArray(r.files_json) ?? [],
+    }
   }
 
   async close(): Promise<void> {

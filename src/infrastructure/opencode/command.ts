@@ -3,8 +3,9 @@
 
 import type { BuildAgentsPatch } from "../../application/use-cases/build-agents-patch.ts"
 import type { SessionPrompter } from "../../application/ports/session-prompter.ts"
+import { applyLastPatch } from "./apply-patch.ts"
 
-export async function registerTokentrailFixCommand(
+export async function registerTokentrailCommands(
   commandTransform: (cb: (editor: {
     add: (definition: {
       name: string
@@ -12,8 +13,12 @@ export async function registerTokentrailFixCommand(
       execute: (input: { sessionID: string; prompt: { text?: string }; delivery: "steer" | "queue" }) => Promise<void>
     }) => void
   }) => void) => Promise<void>,
-  buildPatch: BuildAgentsPatch,
-  prompter: SessionPrompter,
+  deps: {
+    buildPatch: BuildAgentsPatch
+    prompter: SessionPrompter
+    sessionContext?: (input: { sessionID: string }) => Promise<unknown>
+    directory?: string
+  },
 ): Promise<void> {
   await commandTransform((editor) => {
     editor.add({
@@ -22,13 +27,23 @@ export async function registerTokentrailFixCommand(
       execute: async ({ sessionID, prompt, delivery }) => {
         const arg = (prompt.text ?? "").trim()
         const smellIndex = /^\d+$/.test(arg) ? Number(arg) : undefined
-        const result = await buildPatch.execute({ sessionID, smell: smellIndex })
+        const result = await deps.buildPatch.execute({ sessionID, smell: smellIndex })
         if (!result.ok) {
-          await prompter.prompt(sessionID, `[tokentrail] ${result.reason}`, "queue")
+          await deps.prompter.prompt(sessionID, `[tokentrail] ${result.reason}`, "queue")
           return
         }
-        await prompter.prompt(sessionID, result.prompt, delivery ?? "queue")
+        await deps.prompter.prompt(sessionID, result.prompt, delivery ?? "queue")
       },
     })
+    if (deps.sessionContext && deps.directory) {
+      editor.add({
+        name: "tokentrail-apply",
+        description: "Append the last tokentrail AGENTS.md patch from this session to AGENTS.md",
+        execute: async ({ sessionID }) => {
+          const report = await applyLastPatch(deps.sessionContext as (i: { sessionID: string }) => Promise<unknown>, deps.directory as string, sessionID)
+          await deps.prompter.prompt(sessionID, report, "queue")
+        },
+      })
+    }
   })
 }

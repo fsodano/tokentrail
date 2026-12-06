@@ -11,6 +11,7 @@ function fakeCtx(dbPath: string): RuntimeContext {
   return {
     app: { version: "test" },
     options: { port: PORT, dbPath },
+    location: { directory: dir },
     event: {
       subscribe: function (): AsyncIterable<unknown> {
         return {
@@ -19,8 +20,10 @@ function fakeCtx(dbPath: string): RuntimeContext {
       },
     },
     model: { list: async () => [] },
+    vcs: { status: async () => [] },
     session: {
       prompt: async () => undefined,
+      context: async () => [],
       instructions: {
         entry: {
           put: async () => undefined,
