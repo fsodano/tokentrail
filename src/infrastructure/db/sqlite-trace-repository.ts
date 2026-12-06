@@ -344,7 +344,7 @@ export class SqliteTraceRepository implements TraceRepository {
     this.db.run(
       `INSERT INTO compactions (session_id, event_id, reason, time_started, time_ended, cost, tokens_json, seq)
        VALUES (?,?,?,?,?,?,?,?)
-       ON CONFLICT(session_id, event_id) DO UPDATE SET
+       ON CONFLICT(event_id) DO UPDATE SET
          reason = COALESCE(excluded.reason, reason),
          time_started = COALESCE(excluded.time_started, time_started),
          time_ended = COALESCE(excluded.time_ended, time_ended),
@@ -366,7 +366,7 @@ export class SqliteTraceRepository implements TraceRepository {
   async upsertAuxUsage(row: AuxUsage): Promise<void> {
     this.db.run(
       `INSERT INTO aux_usage (session_id, event_id, source, cost, tokens_json) VALUES (?,?,?,?,?)
-       ON CONFLICT(session_id, event_id) DO UPDATE SET
+       ON CONFLICT(event_id) DO UPDATE SET
          source = COALESCE(excluded.source, source),
          cost = COALESCE(excluded.cost, cost)`,
       [row.sessionID, row.eventID, row.source, row.cost, JSON.stringify(row.tokens)],

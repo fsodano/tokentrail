@@ -54,29 +54,41 @@ export function findThrashLoops(toolCalls: ToolCall[]): TokenSmell[] {
   const loops: TokenSmell[] = []
   const window: ToolCall[] = []
   const counts = new Map<string, number>()
-  let reported = new Set<string>()
+  // only the maximal window of one run is reported: a longer window replaces
+  // the earlier report instead of duplicating it
+  let reportedSize = 0
+
+  const isFailure = (call: ToolCall): boolean => {
+    if (call.status === "failed") return true
+    // runtimes often report the call as completed but embed the exit code
+    return /exit (code: )?[1-9]|Exit code: [1-9]/i.test(call.outputText ?? "")
+  }
 
   const flush = () => {
     if (window.length < THRASH_MIN_CONSECUTIVE) return
-    const allFailed = window.every((c) => c.status === "failed")
-    const repeated = [...counts.values()].some((n) => n >= THRASH_MIN_CONSECUTIVE)
+    if (window.length <= reportedSize) return
+    const allFailed = window.every(isFailure)
+    const worst = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]
+    const repeated = worst !== undefined && worst[1] >= THRASH_MIN_CONSECUTIVE
     if (!allFailed && !repeated) return
-    const key = window.map((c) => c.toolID).join("|")
-    if (reported.has(key)) return
-    reported.add(key)
-    loops.push({
+    const trigger = repeated ? (worst?.[0] ?? "a shell command") : (window.find(isFailure)?.inputSummary ?? "a shell command")
+    const loop: TokenSmell = {
       kind: "thrash_loop",
       severity: "high",
       title: `Thrash loop: ${window.length} consecutive ${window[0]?.name ?? "shell"} calls`,
       detail:
-        `${window.length} consecutive failed/repeated ${window[0]?.name ?? "shell"} calls` +
-        (window[0]?.inputSummary ? ` around "${window[0]?.inputSummary}"` : "") +
+        `${window.length} consecutive shell calls ` +
+        (allFailed ? "all failed" : `with "${trigger}" repeated ${worst?.[1] ?? 0} times`) +
         `. Each retry re-bills the whole loop history as prompt input.`,
       evidence: {
         messageIDs: [...new Set(window.map((c) => c.messageID))],
         calls: window.map((c) => ({ name: c.name, inputSummary: c.inputSummary, error: c.error })),
       },
-    })
+    }
+    // same run as the previous report: keep one smell, at the larger window
+    if (reportedSize > 0 && loops.length) loops[loops.length - 1] = loop
+    else loops.push(loop)
+    reportedSize = window.length
   }
 
   for (const call of toolCalls) {
@@ -90,6 +102,7 @@ export function findThrashLoops(toolCalls: ToolCall[]): TokenSmell[] {
       // any other completed tool call breaks the consecutive run
       window.length = 0
       counts.clear()
+      reportedSize = 0
     }
   }
   return loops
