@@ -113,7 +113,7 @@ export const UI_HTML = `<!doctype html>
   function loadSessions() {
     return api("/api/sessions").then(function (d) {
       state.sessions = d.sessions || [];
-      $("meta").textContent = "db " + (d.server && d.server.dbPath ? d.server.dbPath.replace(/^\\/ + "~/".replace(/^\\/ + ""), "") : "") + " · v" + (d.server ? d.server.version : "?") + " · :" + (d.server ? d.server.port : "?");
+      $("meta").textContent = "v" + (d.server ? d.server.version : "?") + " · " + (d.server ? d.server.dbPath : "") + " · :" + (d.server ? d.server.port : "?");
       renderSidebar();
       if (!state.selected && state.sessions.length) select(state.sessions[0].sessionID);
     });

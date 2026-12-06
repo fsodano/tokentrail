@@ -1,1 +1,97 @@
-# tokentrail
+# TokenTrail
+
+Local token observability for [OpenCode V2](https://opencode.ai/docs). Install it, run a session, and get the *"THAT'S where my tokens went"* moment — zero config, all local.
+
+```jsonc
+// opencode.json(c) — project or global (~/.config/opencode/opencode.json)
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["tokentrail"]
+}
+```
+
+That's it. OpenCode loads the plugin (also auto-discovered from `.opencode/plugins/`), traces every session to `~/.tokentrail/traces.db` (SQLite), and serves a dark waterfall UI at **http://localhost:4319**.
+
+## What you get
+
+**Turn Waterfall** — every assistant step with its real token split (uncached input, cached input, output, reasoning), cost, finish reason, and time-to-first-token; tool calls nested under the step that issued them, with estimated output size.
+
+**Tool Context Delta** — the metric plain tracers don't have. A tool output is not billed once: it sits in history and is re-billed as prompt input on every later step until a compaction rewrites history. TokenTrail multiplies each output by the steps it lingers:
+
+```
+shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative billed input tokens
+```
+
+**Top Context Polluters** — worst offenders ranked by cumulative billed tokens, with dollar estimates when the model's price is known.
+
+**Three deterministic Token Smells** (no ML, all explainable):
+
+| Smell | Rule |
+| --- | --- |
+| Context Bomb | one tool output adds > 8,000 estimated tokens |
+| Thrash Loop | 3+ consecutive shell calls fail (or the same command repeats), incl. exit codes embedded in output |
+| Cache Cliff | cached-input ratio drops by > 50% mid-session — something reshaped the prompt |
+
+**Subagent visibility** — background sessions arrive with `parentID`; they nest under the parent session in the UI, so parallel worktree/subagent spend never hides.
+
+**Wasted Burn** — spend on steps a [revert](https://opencode.ai/docs) later rolled back is summed separately (revert committed → every step after that point was undone).
+
+**Day-1 loop closure: `/tokentrail-fix`** — run it in any session (optionally `/tokentrail-fix 2` to pick smell #2). TokenTrail feeds the session's top smell back to the model and asks for exactly **3 lines of AGENTS.md patch**. The UI's *patch AGENTS.md* button does the same from the browser: it queues the prompt into the live session.
+
+**`npx tokentrail`** — offline dark viewer for `~/.tokentrail/traces.db` when OpenCode isn't running.
+
+## Options
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "tokentrail",
+      "options": {
+        "port": 4319,             // UI port
+        "dbPath": "~/.tokentrail/traces.db"
+      }
+    }
+  ]
+}
+```
+
+When two projects load the plugin, the first instance holds the port; every instance still writes to the same SQLite file (WAL), so the UI at :4319 shows all of them.
+
+## Privacy
+
+Everything is local: events from the OpenCode server, a SQLite file in your home directory, and a localhost-only HTTP server (127.0.0.1). No cloud, no auth, no telemetry.
+
+## Architecture (clean architecture)
+
+```
+src/
+  domain/           entities (trace, smells, delta) + pure rules — no runtime imports
+  application/      use cases (AnalyzeSession, ListSessions, BuildAgentsPatch) + ports
+                    (TraceRepository, PriceProvider, SessionPrompter)
+  infrastructure/   adapters: SQLite repository (bun:sqlite | node:sqlite — zero native deps),
+                    OpenCode V2 event ingestion, HTTP server, command, pricing
+  presentation/     JSON controllers + the embedded UI page
+  composition/      the one place that wires adapters to ports
+```
+
+Dependencies point inward only. See [ARCHITECTURE.md](ARCHITECTURE.md) for the layer contract and how to add another agent runtime.
+
+## Extending to other agents
+
+The core only speaks trace entities (`src/domain/entities/trace.ts`). A new runtime needs one ingestion adapter that implements `TraceRepository` writes and an entry that registers the use cases — the smells, delta math, UI, and patch loop are runtime-agnostic. The OpenCode V2 adapter (`src/infrastructure/opencode/ingestion.ts`) is the reference.
+
+## Roadmap
+
+- Cross-session heatmap + git ROI on top of the same store
+- Mid-session nudges (the plugin already sits on the `session.hook` surface)
+- Auto-drafted Skills, routing suggestions per subagent task
+- CI regression gates (the `npx tokentrail` viewer + db are the seed)
+
+## Development
+
+```sh
+bun install
+bun test          # 17 tests
+bunx tsc --noEmit # strict typecheck
+```
