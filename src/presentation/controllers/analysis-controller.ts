@@ -11,21 +11,25 @@ export type AnalysisResponse = {
   compactions: Pick<Compaction, "seq" | "reason" | "timeEnded">[]
   mutations: PromptMutation[]
   nudges: NudgeView[]
+  vcsFiles?: { time: number; count: number; names: string[] }
 }
 
 export class AnalysisController implements Controller {
   private readonly analyzeSession: AnalyzeSession
   private readonly getTrace: (sessionID: string) => Promise<SessionTrace | undefined>
   private readonly listNudges: (sessionID: string) => Promise<NudgeView[]>
+  private readonly latestVcs: (sessionID: string) => Promise<{ time: number; count: number; names: string[] } | undefined>
 
   constructor(
     analyzeSession: AnalyzeSession,
     getTrace: (sessionID: string) => Promise<SessionTrace | undefined>,
     listNudges: (sessionID: string) => Promise<NudgeView[]>,
+    latestVcs: (sessionID: string) => Promise<{ time: number; count: number; names: string[] } | undefined>,
   ) {
     this.analyzeSession = analyzeSession
     this.getTrace = getTrace
     this.listNudges = listNudges
+    this.latestVcs = latestVcs
   }
 
   matches(request: HttpRequest): boolean {
@@ -39,11 +43,13 @@ export class AnalysisController implements Controller {
     if (!analysis) return notFound(`no trace for session ${sessionID}`)
     const trace = await this.getTrace(sessionID)
     const nudges = await this.listNudges(sessionID)
+    const vcs = await this.latestVcs(sessionID)
     return ok({
       analysis,
       compactions: (trace?.compactions ?? []).map((c) => ({ seq: c.seq, reason: c.reason, timeEnded: c.timeEnded })),
       mutations: trace?.mutations ?? [],
       nudges,
+      vcsFiles: vcs ? { time: vcs.time, count: vcs.count, names: vcs.names } : undefined,
     } satisfies AnalysisResponse)
   }
 }

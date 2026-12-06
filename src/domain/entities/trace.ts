@@ -118,6 +118,13 @@ export type SessionSummary = Session & {
   avgFirstTokenMs?: number
 }
 
+export type VcsSnapshot = {
+  sessionID: string
+  time: number
+  fileCount: number
+  files: string[]
+}
+
 export type SessionTrace = {
   session: Session
   turns: Turn[]

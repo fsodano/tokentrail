@@ -3,6 +3,7 @@
 
 import type { Session, SessionSummary, SessionTrace, Turn, ToolCall, Compaction, AuxUsage, Run, Revert, UserPrompt } from "../../domain/entities/trace.ts"
 import type { PromptMutation } from "../../domain/entities/mutation.ts"
+import type { VcsSnapshot } from "../../domain/entities/trace.ts"
 
 export interface TraceRepository {
   // reads
@@ -23,6 +24,8 @@ export interface TraceRepository {
   recordNudge(row: { sessionID: string; kind: string; text: string; time: number }): Promise<void>
   markNudgesRemoved(sessionID: string, at: number): Promise<void>
   listNudges(sessionID: string): Promise<{ time: number; kind: string; text: string; removedAt?: number }[]>
+  recordVcsSnapshot(row: VcsSnapshot): Promise<void>
+  latestVcsSnapshot(sessionID: string): Promise<VcsSnapshot | undefined>
 
   close(): Promise<void>
 }

@@ -10,7 +10,8 @@ import { OpencodeV2Ingestion } from "../infrastructure/opencode/ingestion.ts"
 import { NudgeEngine } from "../infrastructure/opencode/nudges.ts"
 import { OpencodePriceProvider } from "../infrastructure/opencode/price-provider.ts"
 import { OpencodeSessionPrompter } from "../infrastructure/opencode/session-prompter.ts"
-import { registerTokentrailFixCommand } from "../infrastructure/opencode/command.ts"
+import { registerTokentrailCommands } from "../infrastructure/opencode/command.ts"
+import { GitRoiEngine } from "../infrastructure/opencode/git-roi.ts"
 import { serveUi, type UiServer } from "../infrastructure/http/server.ts"
 import { AnalyzeSessionUseCase } from "../application/use-cases/analyze-session.ts"
 import { ListSessionsUseCase } from "../application/use-cases/list-sessions.ts"
@@ -25,11 +26,13 @@ import type { TraceRepository } from "../application/ports/trace-repository.ts"
 /** Structural view of the OpenCode V2 plugin context. */
 export type RuntimeContext = {
   app: { version: string }
+  location?: { directory?: string }
   options: unknown
   event: { subscribe: (options: { types: string[]; signal: AbortSignal }) => AsyncIterable<unknown> }
   model: { list: () => Promise<unknown> }
   session: {
     prompt: (input: Record<string, unknown>) => Promise<unknown>
+    context: (input: { sessionID: string }) => Promise<unknown>
     instructions: {
       entry: {
         put: (input: { sessionID: string; key: string; value: string }) => Promise<void>
@@ -37,6 +40,7 @@ export type RuntimeContext = {
       }
     }
   }
+  vcs: { status: () => Promise<unknown> }
   command: { transform: (cb: (editor: unknown) => void) => Promise<void> }
 }
 
@@ -67,6 +71,7 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   // ingestion: V2 event stream -> trace repository
   const ingestion = new OpencodeV2Ingestion(repo)
   const nudges = options.nudges === false ? undefined : new NudgeEngine(repo, ctx.session.instructions.entry)
+  const gitRoi = new GitRoiEngine(repo, () => ctx.vcs.status(), ctx.location?.directory)
   const controller = new AbortController()
   const pump = (async () => {
     const types = [...ingestion.eventTypes()]
@@ -75,9 +80,10 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
       types,
       signal: controller.signal,
     })) {
-      const e = event as { type: string; created: number; data: Record<string, unknown> }
+      const e = event as { type: string; created: number; location?: { directory?: string }; data: Record<string, unknown> }
       await ingestion.handle(e)
       if (nudges) await nudges.handle(e)
+      await gitRoi.handle(e)
     }
   })()
   pump.catch((err) => {
@@ -94,8 +100,14 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   // presentation
   const controllers = [
     new SessionsController(listSessions, { version: ctx.app.version, port, dbPath }),
-    new AnalysisController(analyzeSession, (sessionID) => repo.getTrace(sessionID), (sessionID) =>
-      repo.listNudges(sessionID),
+    new AnalysisController(
+      analyzeSession,
+      (sessionID) => repo.getTrace(sessionID),
+      (sessionID) => repo.listNudges(sessionID),
+      async (sessionID) => {
+        const snap = await repo.latestVcsSnapshot(sessionID)
+        return snap ? { time: snap.time, count: snap.fileCount, names: snap.files } : undefined
+      },
     ),
     new PatchController(buildPatch, prompter),
     new OverviewController(buildOverview),
@@ -104,11 +116,15 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   // UI server (another instance may already hold the port; traces still land in the shared db)
   const ui = await serveUi({ port, controllers, log })
 
-  // in-session command
-  await registerTokentrailFixCommand(
+  // in-session commands
+  await registerTokentrailCommands(
     (cb) => ctx.command.transform(cb as (editor: unknown) => void),
-    buildPatch,
-    prompter,
+    {
+      buildPatch,
+      prompter,
+      sessionContext: (input) => ctx.session.context(input),
+      directory: ctx.location?.directory,
+    },
   )
 
   return {
