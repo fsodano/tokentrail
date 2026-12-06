@@ -2,10 +2,12 @@ import type { Controller, HttpRequest, HttpResponse } from "./protocols.ts"
 import { notFound, ok } from "./protocols.ts"
 import type { AnalyzeSession } from "../../application/use-cases/analyze-session.ts"
 import type { SessionTrace, Compaction } from "../../domain/entities/trace.ts"
+import type { PromptMutation } from "../../domain/entities/mutation.ts"
 
 export type AnalysisResponse = {
   analysis: Awaited<ReturnType<AnalyzeSession["execute"]>>
   compactions: Pick<Compaction, "seq" | "reason" | "timeEnded">[]
+  mutations: PromptMutation[]
 }
 
 export class AnalysisController implements Controller {
@@ -33,6 +35,7 @@ export class AnalysisController implements Controller {
     return ok({
       analysis,
       compactions: (trace?.compactions ?? []).map((c) => ({ seq: c.seq, reason: c.reason, timeEnded: c.timeEnded })),
+      mutations: trace?.mutations ?? [],
     } satisfies AnalysisResponse)
   }
 }

@@ -4,6 +4,7 @@
 
 import type { SessionAnalysis } from "../../domain/entities/smell.ts"
 import { analyze } from "../../domain/rules/smells.ts"
+import type { PromptMutation } from "../../domain/entities/mutation.ts"
 import type { PriceProvider } from "../ports/price-provider.ts"
 import type { TraceRepository } from "../ports/trace-repository.ts"
 
@@ -46,6 +47,7 @@ export class AnalyzeSessionUseCase implements AnalyzeSession {
         inputPricePerToken: inputPrice,
         revertedCost,
         auxCost: trace.auxUsage.reduce((s, a) => s + a.cost, 0),
+        mutations: trace.mutations,
       },
     )
   }

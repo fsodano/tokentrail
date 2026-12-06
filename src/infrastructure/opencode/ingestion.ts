@@ -9,6 +9,11 @@ import { emptyTokens } from "../../domain/entities/trace.ts"
 const EVENT_TYPES = [
   "session.created",
   "session.renamed",
+  "session.instructions.updated",
+  "session.model.selected",
+  "session.agent.selected",
+  "config.updated",
+  "mcp.status.changed",
   "session.execution.started",
   "session.execution.succeeded",
   "session.execution.failed",
@@ -52,6 +57,18 @@ export class OpencodeV2Ingestion {
 
   async handle(event: AnyEvent): Promise<void> {
     try {
+      // location-global mutations arrive without a sessionID
+      if (event.type === "config.updated" || event.type === "mcp.status.changed") {
+        const kind: "config" | "mcp" = event.type === "config.updated" ? "config" : "mcp"
+        await this.repo.upsertMutation({
+          id: str(event.id) ?? `${kind}:${event.created}`,
+          sessionID: "",
+          kind,
+          time: num(event.created),
+          detail: kind === "config" ? "config changed" : "mcp state changed",
+        })
+        return
+      }
       const sessionID = str(event.data.sessionID)
       if (!sessionID) return
       switch (event.type) {
@@ -79,6 +96,36 @@ export class OpencodeV2Ingestion {
             title: str(event.data.title),
             timeCreated: num(event.created),
             timeUpdated: num(event.created),
+          })
+          return
+        case "session.instructions.updated":
+          await this.repo.upsertMutation({
+            id: str(event.id) ?? `instructions:${event.created}`,
+            sessionID,
+            kind: "instructions",
+            time: num(event.created),
+            detail: "session instructions updated",
+          })
+          return
+        case "session.model.selected": {
+          const model = event.data.model as { providerID?: string; id?: string } | undefined
+          const prev = event.data.previous as { id?: string } | undefined
+          await this.repo.upsertMutation({
+            id: str(event.id) ?? `model:${event.created}`,
+            sessionID,
+            kind: "model",
+            time: num(event.created),
+            detail: `model switched ${prev?.id ? `${prev.id} -> ` : ""}${model?.providerID ?? "?"}/${model?.id ?? "?"}`,
+          })
+          return
+        }
+        case "session.agent.selected":
+          await this.repo.upsertMutation({
+            id: str(event.id) ?? `agent:${event.created}`,
+            sessionID,
+            kind: "agent",
+            time: num(event.created),
+            detail: `agent switched to ${str(event.data.agent) ?? "?"}`,
           })
           return
         case "session.execution.started":
