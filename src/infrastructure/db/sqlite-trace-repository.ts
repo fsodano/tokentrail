@@ -171,7 +171,8 @@ export class SqliteTraceRepository implements TraceRepository {
          COALESCE((SELECT SUM(input_tokens) FROM turns t WHERE t.session_id = s.session_id), 0) AS input,
          COALESCE((SELECT SUM(cached_tokens) FROM turns t WHERE t.session_id = s.session_id), 0) AS cached,
          COALESCE((SELECT SUM(output_tokens) FROM turns t WHERE t.session_id = s.session_id), 0) AS output,
-         COALESCE((SELECT MAX(time_ended) FROM turns t WHERE t.session_id = s.session_id), s.time_updated) AS last_activity
+         COALESCE((SELECT MAX(time_ended) FROM turns t WHERE t.session_id = s.session_id), s.time_updated) AS last_activity,
+         (SELECT AVG(first_token_latency_ms) FROM turns t WHERE t.session_id = s.session_id AND first_token_latency_ms IS NOT NULL) AS avg_ttft
        FROM sessions s
        ORDER BY s.time_updated DESC
        LIMIT 500`,
@@ -200,6 +201,7 @@ export class SqliteTraceRepository implements TraceRepository {
         output: num(r.output),
         children: num(r.children),
         lastActivity: num(r.last_activity),
+        avgFirstTokenMs: r.avg_ttft == null ? undefined : num(r.avg_ttft),
       }),
     )
   }

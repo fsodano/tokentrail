@@ -78,6 +78,15 @@ export const UI_HTML = `<!doctype html>
     color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 16px;
     font-size: 13px; display: none; z-index: 20; }
   .link { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  table.gridt { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.gridt th { color: var(--muted); text-align: left; font-weight: 500; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  table.gridt td { padding: 6px 10px; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; }
+  table.gridt td.soft { color: var(--muted); }
+  table.gridt tr.flag td { color: var(--amber); }
+  .heat { display: flex; flex-wrap: wrap; gap: 4px; }
+  .hcell { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .hcell .d { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 5px; }
+  .hcell .d.bomb { background: var(--red); } .hcell .d.thrash { background: var(--amber); } .hcell .d.cliff { background: var(--accent); }
 </style>
 </head>
 <body>
@@ -87,6 +96,7 @@ export const UI_HTML = `<!doctype html>
   <span class="spacer"></span>
   <button class="ghost" id="refresh">refresh</button>
   <button class="ghost" id="autoref">auto 5s: off</button>
+  <button class="ghost" id="viewbtn">across sessions</button>
 </header>
 <div id="app">
   <div id="sidebar"><div class="empty">loading…</div></div>
@@ -96,7 +106,7 @@ export const UI_HTML = `<!doctype html>
 <script>
 (function () {
   "use strict";
-  var state = { sessions: [], selected: null, data: null, timer: null, auto: false };
+  var state = { sessions: [], selected: null, data: null, timer: null, auto: false, view: "session", overview: null };
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
@@ -151,6 +161,8 @@ export const UI_HTML = `<!doctype html>
   }
 
   function select(id) {
+    state.view = "session";
+    $("viewbtn").textContent = "across sessions";
     state.selected = id;
     renderSidebar();
     $("main").innerHTML = '<div class="empty">loading…</div>';
@@ -311,13 +323,73 @@ export const UI_HTML = `<!doctype html>
     });
   }
 
-  $("refresh").onclick = function () { loadSessions(); if (state.selected) select(state.selected); };
+  $("refresh").onclick = function () { loadSessions(); if (state.selected) select(state.selected); else if (state.view === "overview") loadOverview(); };
+  $("viewbtn").onclick = function () {
+    if (state.view === "session") { state.view = "overview"; $("viewbtn").textContent = "back to session"; loadOverview(); }
+    else { state.view = "session"; $("viewbtn").textContent = "across sessions"; if (state.selected) select(state.selected); }
+  };
   $("autoref").onclick = function () {
     state.auto = !state.auto;
     $("autoref").textContent = "auto 5s: " + (state.auto ? "on" : "off");
     if (state.timer) clearInterval(state.timer);
-    if (state.auto) state.timer = setInterval(function () { loadSessions(); }, 5000);
+    if (state.auto) state.timer = setInterval(function () {
+      loadSessions();
+      if (state.view === "overview") loadOverview();
+    }, 5000);
   };
+
+  function loadOverview() {
+    $("main").innerHTML = '<div class="empty">analyzing sessions…</div>';
+    api("/api/overview").then(function (d) { state.overview = d; renderOverview(); });
+  }
+
+  function renderOverview() {
+    var o = state.overview;
+    if (!o) return;
+    var html = '<h2 style="margin-top:4px">Across Sessions</h2>';
+    html += '<div class="stats">' +
+      stat("sessions analyzed", o.analyzedSessions, "") +
+      stat("trap clusters", o.traps.length, "") +
+      stat("flagged routing rows", o.routing.filter(function (r) { return r.flag; }).length, o.routing.some(function (r) { return r.flag; }) ? "warn" : "") +
+      '</div>';
+
+    html += "<h2>Recurring Token Traps — same expensive habit, many sessions</h2>";
+    if (!o.traps.length) html += '<div class="sub">no repeated habits yet</div>';
+    else {
+      html += '<table class="gridt"><tr><th>kind</th><th>signature</th><th>sessions</th><th>times</th><th>worst example</th></tr>' +
+        o.traps.map(function (t) {
+          return '<tr><td class="soft">' + esc(t.kind) + '</td><td>' + esc(t.signature) + '</td>' +
+            '<td>' + t.sessions.length + '</td><td>' + t.occurrences + '</td>' +
+            '<td class="soft">' + esc((t.worstExample || "").slice(0, 70)) + '</td></tr>';
+        }).join("") + "</table>";
+    }
+
+    html += "<h2>Model Routing — observed spend per agent + model</h2>";
+    if (!o.routing.length) html += '<div class="sub">no data</div>';
+    else {
+      html += '<table class="gridt"><tr><th>agent</th><th>model</th><th>sessions</th><th>steps</th><th>cost</th><th>$/step</th><th>ttft</th><th>success</th></tr>' +
+        o.routing.map(function (r) {
+          return '<tr' + (r.flag ? ' class="flag"' : '') + '><td class="soft">' + esc(r.agent) + '</td><td>' + esc(r.model) + '</td>' +
+            '<td>' + r.sessions + '</td><td>' + r.steps + '</td><td>' + fmt$(r.cost) + '</td><td>' + fmt$(r.costPerStep) + '</td>' +
+            '<td>' + (r.avgFirstTokenMs != null ? (r.avgFirstTokenMs / 1000).toFixed(1) + "s" : "—") + '</td>' +
+            '<td>' + Math.round(100 * r.successRate) + '%</td></tr>' +
+            (r.flag ? '<tr class="flag"><td colspan="8" style="font-family:inherit">▲ ' + esc(r.flag) + '</td></tr>' : '');
+        }).join("") + "</table>";
+    }
+
+    html += "<h2>Smell Heatmap — recent sessions</h2>";
+    html += '<div class="heat">' + o.sessions.slice(0, 24).map(function (s) {
+      var dots = (s.smellKinds || []).map(function (k) {
+        var cls = k === "context_bomb" ? "bomb" : k === "thrash_loop" ? "thrash" : "cliff";
+        return '<span class="d ' + cls + '"></span>';
+      }).join("");
+      return '<span class="hcell" data-sid="' + esc(s.sessionID) + '" style="cursor:pointer">' + esc((s.title || s.sessionID.slice(0, 10)).slice(0, 22)) + dots + '</span>';
+    }).join("") + '</div>';
+    $("main").innerHTML = html;
+    Array.prototype.forEach.call($("main").querySelectorAll(".hcell"), function (el) {
+      el.onclick = function () { select(el.getAttribute("data-sid")); };
+    });
+  }
 
   loadSessions();
 })();

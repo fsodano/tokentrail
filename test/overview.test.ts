@@ -1,0 +1,96 @@
+import { describe, expect, test } from "bun:test"
+import { clusterTraps, type SessionSmells } from "../src/domain/rules/traps.ts"
+import { routingTable } from "../src/domain/rules/routing.ts"
+import type { SessionSummary, TokenUsage } from "../src/domain/entities/trace.ts"
+import type { TokenSmell } from "../src/domain/entities/smell.ts"
+
+const thrash = (cmd: string): TokenSmell => ({
+  kind: "thrash_loop",
+  severity: "high",
+  title: "Thrash loop",
+  detail: "",
+  evidence: { messageIDs: ["m1"], calls: [{ name: "shell", inputSummary: cmd }] },
+})
+
+const bomb = (tool: string, summary?: string): TokenSmell => ({
+  kind: "context_bomb",
+  severity: "high",
+  title: "bomb",
+  detail: "",
+  evidence: { messageID: "m1", toolID: "t", name: tool, outputTokens: 9000, inputSummary: summary },
+})
+
+describe("trap clustering", () => {
+  test("same habit across sessions collapses into one cluster", () => {
+    const inputs: SessionSmells[] = [
+      { sessionID: "a", title: "A", cost: 0.1, smells: [thrash("pnpm test"), bomb("shell", "cat big.log")] },
+      { sessionID: "b", title: "B", cost: 0.2, smells: [thrash("pnpm test --silent")] },
+      { sessionID: "c", title: "C", cost: 0.3, smells: [thrash("pnpm test")] },
+    ]
+    const clusters = clusterTraps(inputs)
+    const thrashClusters = clusters.filter((c) => c.kind === "thrash_loop")
+    expect(thrashClusters).toHaveLength(2) // "pnpm test" and "pnpm test --silent" differ
+    const main = thrashClusters.find((c) => c.signature === "pnpm test")
+    expect(main?.sessions.map((s) => s.sessionID)).toEqual(["a", "c"])
+    expect(main?.occurrences).toBe(2)
+  })
+
+  test("bombs cluster by tool + summary, cliffs all together", () => {
+    const inputs: SessionSmells[] = [
+      { sessionID: "a", cost: 0, smells: [bomb("shell", "cat big.log")] },
+      { sessionID: "b", cost: 0, smells: [bomb("shell", "cat big.log")] },
+      { sessionID: "c", cost: 0, smells: [{ kind: "cache_cliff", severity: "medium", title: "", detail: "", evidence: { messageID: "m", beforeRatio: 0.9, afterRatio: 0.2, promptTokens: 9999 } }] },
+      { sessionID: "d", cost: 0, smells: [{ kind: "cache_cliff", severity: "medium", title: "", detail: "", evidence: { messageID: "m", beforeRatio: 0.9, afterRatio: 0.2, promptTokens: 9999 } }] },
+    ]
+    const clusters = clusterTraps(inputs)
+    const cliff = clusters.find((c) => c.kind === "cache_cliff")
+    expect(cliff?.sessions).toHaveLength(2)
+    expect(clusters.find((c) => c.kind === "context_bomb")?.signature).toBe("shell: cat big.log")
+  })
+})
+
+const tokens = (over: Partial<TokenUsage> = {}): TokenUsage => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, ...over })
+
+function summary(sessionID: string, agent: string, model: string, over: Partial<SessionSummary> = {}): SessionSummary {
+  return {
+    sessionID,
+    agent,
+    modelID: model,
+    source: "opencode",
+    timeCreated: 0,
+    timeUpdated: 0,
+    steps: 10,
+    cost: 0.05,
+    auxCost: 0,
+    compactionCost: 0,
+    input: 0,
+    cached: 0,
+    output: 0,
+    children: 0,
+    lastActivity: 0,
+    outcome: "succeeded",
+    tokens: undefined as never,
+    ...over,
+  } as SessionSummary
+}
+
+describe("routing table", () => {
+  test("aggregates per agent+model and flags expensive outliers", () => {
+    const rows = routingTable([
+      summary("s1", "build", "cheap", { steps: 10, cost: 0.01, avgFirstTokenMs: 500 }),
+      summary("s2", "build", "cheap", { steps: 10, cost: 0.01, avgFirstTokenMs: 700 }),
+      summary("s3", "build", "premium", { steps: 10, cost: 0.3, avgFirstTokenMs: 2000, outcome: "succeeded" }),
+      summary("s4", "build", "premium", { steps: 10, cost: 0.3, avgFirstTokenMs: 2200 }),
+      summary("s5", "review", "premium", { steps: 2, cost: 0.001 }),
+    ])
+    const premium = rows.find((r) => r.model === "premium" && r.agent === "build")
+    expect(premium?.sessions).toBe(2)
+    expect(premium?.costPerStep).toBeCloseTo(0.03, 6)
+    expect(premium?.flag).toContain("cheaper tier")
+    const cheap = rows.find((r) => r.model === "cheap")
+    expect(cheap?.flag).toBeUndefined()
+    expect(cheap?.avgFirstTokenMs).toBe(600)
+    // single-session agent is never flagged
+    expect(rows.find((r) => r.agent === "review")?.flag).toBeUndefined()
+  })
+})

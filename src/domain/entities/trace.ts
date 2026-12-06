@@ -115,6 +115,7 @@ export type SessionSummary = Session & {
   output: number
   children: number
   lastActivity: number
+  avgFirstTokenMs?: number
 }
 
 export type SessionTrace = {
