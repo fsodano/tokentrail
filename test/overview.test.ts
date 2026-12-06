@@ -75,7 +75,7 @@ function summary(sessionID: string, agent: string, model: string, over: Partial<
 }
 
 describe("routing table", () => {
-  test("aggregates per agent+model and flags expensive outliers", () => {
+  test("aggregates per agent+model and flags expensive outliers (>3x cheapest tier)", () => {
     const rows = routingTable([
       summary("s1", "build", "cheap", { steps: 10, cost: 0.01, avgFirstTokenMs: 500 }),
       summary("s2", "build", "cheap", { steps: 10, cost: 0.01, avgFirstTokenMs: 700 }),

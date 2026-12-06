@@ -49,7 +49,9 @@ export function routingTable(sessions: SessionSummary[]): RoutingRow[] {
     })
   }
 
-  // flag: > 2x median cost/step within the same agent, with enough samples
+  // flag: > 3x the cheapest observed pairing within the same agent, enough samples.
+  // (A median rule can never fire when only two pairings exist, since the median
+  // sits halfway between them.)
   const byAgent = new Map<string, RoutingRow[]>()
   for (const row of rows) {
     const list = byAgent.get(row.agent) ?? []
@@ -57,11 +59,11 @@ export function routingTable(sessions: SessionSummary[]): RoutingRow[] {
     byAgent.set(row.agent, list)
   }
   for (const list of byAgent.values()) {
-    if (list.length < 2) continue
-    const median = medianOf(list.map((r) => r.costPerStep))
+    const cheapest = Math.min(...list.map((r) => r.costPerStep).filter((c) => c > 0))
+    if (!Number.isFinite(cheapest) || cheapest <= 0) continue
     for (const row of list) {
-      if (median > 0 && row.costPerStep > 2 * median && row.sessions >= 2) {
-        row.flag = `cost/step $${row.costPerStep.toFixed(4)} is ${(row.costPerStep / median).toFixed(1)}x this agent's median — consider a cheaper tier for routine work`
+      if (row.costPerStep > 3 * cheapest && row.sessions >= 2) {
+        row.flag = `cost/step $${row.costPerStep.toFixed(4)} is ${(row.costPerStep / cheapest).toFixed(1)}x this agent's cheapest observed tier — consider routing routine work to the cheaper tier`
       }
     }
   }
@@ -69,12 +71,3 @@ export function routingTable(sessions: SessionSummary[]): RoutingRow[] {
   return rows.sort((a, b) => b.cost - a.cost)
 }
 
-function medianOf(values: number[]): number {
-  if (!values.length) return 0
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  const lower = sorted[mid - 1]
-  const upper = sorted[mid]
-  if (sorted.length % 2) return upper ?? 0
-  return ((lower ?? 0) + (upper ?? 0)) / 2
-}
