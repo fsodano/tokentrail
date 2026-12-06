@@ -96,6 +96,9 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
     ui,
     async dispose(): Promise<void> {
       controller.abort()
+      // stop serving first: a reloaded plugin instance must not leave a UI
+      // server behind that holds a closed repository
+      if (ui) await ui.close()
       await repo.close()
     },
   }
