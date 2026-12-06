@@ -7,6 +7,7 @@ import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { SqliteTraceRepository } from "../infrastructure/db/sqlite-trace-repository.ts"
 import { OpencodeV2Ingestion } from "../infrastructure/opencode/ingestion.ts"
+import { NudgeEngine } from "../infrastructure/opencode/nudges.ts"
 import { OpencodePriceProvider } from "../infrastructure/opencode/price-provider.ts"
 import { OpencodeSessionPrompter } from "../infrastructure/opencode/session-prompter.ts"
 import { registerTokentrailFixCommand } from "../infrastructure/opencode/command.ts"
@@ -25,7 +26,15 @@ export type RuntimeContext = {
   options: unknown
   event: { subscribe: (options: { types: string[]; signal: AbortSignal }) => AsyncIterable<unknown> }
   model: { list: () => Promise<unknown> }
-  session: { prompt: (input: Record<string, unknown>) => Promise<unknown> }
+  session: {
+    prompt: (input: Record<string, unknown>) => Promise<unknown>
+    instructions: {
+      entry: {
+        put: (input: { sessionID: string; key: string; value: string }) => Promise<void>
+        remove: (input: { sessionID: string; key: string }) => Promise<void>
+      }
+    }
+  }
   command: { transform: (cb: (editor: unknown) => void) => Promise<void> }
 }
 
@@ -39,6 +48,7 @@ export type Container = {
 export type TokentrailOptions = {
   port?: number
   dbPath?: string
+  nudges?: boolean
 }
 
 const DEFAULT_PORT = 4319
@@ -54,13 +64,18 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
 
   // ingestion: V2 event stream -> trace repository
   const ingestion = new OpencodeV2Ingestion(repo)
+  const nudges = options.nudges === false ? undefined : new NudgeEngine(repo, ctx.session.instructions.entry)
   const controller = new AbortController()
   const pump = (async () => {
+    const types = [...ingestion.eventTypes()]
+    for (const extra of ["session.idle"]) if (!types.includes(extra)) types.push(extra)
     for await (const event of ctx.event.subscribe({
-      types: [...ingestion.eventTypes()],
+      types,
       signal: controller.signal,
     })) {
-      await ingestion.handle(event as { type: string; created: number; data: Record<string, unknown> })
+      const e = event as { type: string; created: number; data: Record<string, unknown> }
+      await ingestion.handle(e)
+      if (nudges) await nudges.handle(e)
     }
   })()
   pump.catch((err) => {
@@ -76,7 +91,9 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   // presentation
   const controllers = [
     new SessionsController(listSessions, { version: ctx.app.version, port, dbPath }),
-    new AnalysisController(analyzeSession, (sessionID) => repo.getTrace(sessionID)),
+    new AnalysisController(analyzeSession, (sessionID) => repo.getTrace(sessionID), (sessionID) =>
+      repo.listNudges(sessionID),
+    ),
     new PatchController(buildPatch, prompter),
   ]
 

@@ -20,6 +20,9 @@ export interface TraceRepository {
   recordRevert(row: Revert): Promise<void>
   recordPrompt(row: UserPrompt): Promise<void>
   upsertMutation(row: PromptMutation): Promise<void>
+  recordNudge(row: { sessionID: string; kind: string; text: string; time: number }): Promise<void>
+  markNudgesRemoved(sessionID: string, at: number): Promise<void>
+  listNudges(sessionID: string): Promise<{ time: number; kind: string; text: string; removedAt?: number }[]>
 
   close(): Promise<void>
 }

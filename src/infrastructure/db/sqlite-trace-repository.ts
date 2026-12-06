@@ -128,6 +128,14 @@ CREATE TABLE IF NOT EXISTS mutations (
   time INTEGER NOT NULL,
   detail TEXT
 );
+CREATE TABLE IF NOT EXISTS nudges (
+  session_id TEXT NOT NULL,
+  time INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  removed_at INTEGER,
+  PRIMARY KEY (session_id, time)
+);
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns (session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_tools_session ON tool_calls (session_id, message_id);
 `
@@ -433,6 +441,30 @@ export class SqliteTraceRepository implements TraceRepository {
          detail = COALESCE(excluded.detail, detail)`,
       [row.id, row.sessionID, row.kind, row.time, row.detail ?? null],
     )
+  }
+
+  async recordNudge(row: { sessionID: string; kind: string; text: string; time: number }): Promise<void> {
+    this.db.run(`INSERT OR IGNORE INTO nudges (session_id, time, kind, text) VALUES (?,?,?,?)`, [
+      row.sessionID,
+      row.time,
+      row.kind,
+      row.text,
+    ])
+  }
+
+  async markNudgesRemoved(sessionID: string, at: number): Promise<void> {
+    this.db.run(`UPDATE nudges SET removed_at = ? WHERE session_id = ? AND removed_at IS NULL`, [at, sessionID])
+  }
+
+  async listNudges(sessionID: string): Promise<{ time: number; kind: string; text: string; removedAt?: number }[]> {
+    return this.db
+      .all<Record<string, unknown>>(`SELECT * FROM nudges WHERE session_id = ? ORDER BY time`, [sessionID])
+      .map((r) => ({
+        time: num(r.time),
+        kind: String(r.kind),
+        text: String(r.text),
+        removedAt: opt(r.removed_at),
+      }))
   }
 
   async close(): Promise<void> {
