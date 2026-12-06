@@ -3,6 +3,7 @@
 
 import type { SessionDelta } from "./delta.ts"
 import type { Session } from "./trace.ts"
+import type { ContextBlame } from "../rules/blame.ts"
 
 export const CONTEXT_BOMB_THRESHOLD = 8_000
 export const CONTEXT_BOMB_SEVERE = 30_000
@@ -58,5 +59,6 @@ export type SessionAnalysis = {
   session: SessionRef
   smells: TokenSmell[]
   delta: SessionDelta
+  blame: ContextBlame
   totals: Totals
 }

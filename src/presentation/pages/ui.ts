@@ -208,6 +208,25 @@ export const UI_HTML = `<!doctype html>
       }).join("");
     }
 
+    html += "<h2>Context Blame — last 9 steps</h2>";
+    var b = a.blame;
+    if (!b || !b.items.length) html += '<div class="sub">no carried tool outputs in the current window</div>';
+    else {
+      if (b.headline) html += '<div class="smell medium" style="border-left-color:var(--accent)"><div class="ttl" style="color:var(--accent)">' + esc(b.headline) + '</div></div>';
+      html += '<div class="bar-row" style="border-bottom:0"><div class="sub">origin (first seen step)</div><div></div><div class="bar-num">share of billed input</div></div>';
+      var bmax = b.items[0].contributionTokens || 1;
+      html += b.items.map(function (it) {
+        var pct = 100 * it.contributionTokens / bmax;
+        var share = Math.round(100 * it.share);
+        return '<div class="bar-row">' +
+          '<div>' + esc(it.name) + (it.inputSummary ? ': ' + esc(it.inputSummary.slice(0, 40)) : '') +
+            '<div class="sub">first returned in step ' + it.firstSeenStep + '</div></div>' +
+          '<div class="bar-track"><div class="bar-fill" style="width:' + pct.toFixed(1) + '%;background:linear-gradient(90deg,#22d3ee,#818cf8)"></div></div>' +
+          '<div class="bar-num">' + fmt(it.contributionTokens) + ' tok · ' + share + '%</div></div>';
+      }).join("");
+      html += '<div class="sub" style="margin-top:6px">window billed input: ' + fmt(b.totalBilled) + ' tokens · traceable (est): ' + fmt(b.attributedTotal) + ' (' + Math.round(100 * b.attributedShare) + '%)</div>';
+    }
+
     html += "<h2>Turn Waterfall</h2>";
     html += waterfall(a);
     $("main").innerHTML = html;
