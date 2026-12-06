@@ -4,7 +4,8 @@
 // through a structural interface so nothing here imports runtime internals.
 
 import { homedir } from "node:os"
-import { resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
+import { exists, mkdir } from "node:fs/promises"
 import { SqliteTraceRepository } from "../infrastructure/db/sqlite-trace-repository.ts"
 import { OpencodeV2Ingestion } from "../infrastructure/opencode/ingestion.ts"
 import { NudgeEngine } from "../infrastructure/opencode/nudges.ts"
@@ -52,6 +53,8 @@ export type Container = {
 }
 
 export type TokentrailOptions = {
+  /** `false` turns the plugin into a no-op for this load (per-project opt-out). */
+  enabled?: boolean
   port?: number
   dbPath?: string
   nudges?: boolean
@@ -65,7 +68,23 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   const dbPath = resolve(options.dbPath ?? DEFAULT_DB.replace("~", homedir()))
   const port = options.port ?? DEFAULT_PORT
   const log = (line: string) => console.error(line)
+  const directory = ctx.location?.directory
 
+  // Opt-out: `enabled: false` in the plugin options, or a `.tokentrail-disable`
+  // marker file in the project, keeps OpenCode free of any tokentrail wiring.
+  const disabled = options.enabled === false || (directory ? await exists(join(directory, ".tokentrail-disable")) : false)
+  if (disabled) {
+    log("[tokentrail] disabled for this project (enabled:false or .tokentrail-disable) — no db, no server, no nudges")
+    return {
+      dbPath,
+      port,
+      async dispose(): Promise<void> {},
+    }
+  }
+
+  // The default db lives under ~/.tokentrail, which may not exist on a first
+  // global install: create it, or the repository open fails silently.
+  await mkdir(dirname(dbPath), { recursive: true })
   const repo: TraceRepository = await SqliteTraceRepository.open(dbPath)
 
   // ingestion: V2 event stream -> trace repository

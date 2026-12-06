@@ -59,14 +59,24 @@ shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative 
       "package": "tokentrail",
       "options": {
         "port": 4319,             // UI port
-        "dbPath": "~/.tokentrail/traces.db"
+        "dbPath": "~/.tokentrail/traces.db",
+        "nudges": true,           // live mid-session nudges (false disables)
+        "enabled": true           // false: this load does nothing at all
       }
     }
   ]
 }
 ```
 
+**Enable globally** — put the `plugins` entry in `~/.config/opencode/opencode.json` and every project is traced with the default db (`~/.tokentrail/traces.db`, created on first use). Project `opencode.json` plugin entries merge over the global one, so a project can still pick its own `dbPath` or `port`.
+
+**Opt a project out** — either set `"enabled": false` in that project's plugin options, or drop a `.tokentrail-disable` marker file in the project root (no config edit needed): the plugin then stays a no-op there — no db, no server, no nudges.
+
 When two projects load the plugin, the first instance holds the port; every instance still writes to the same SQLite file (WAL), so the UI at :4319 shows all of them. A plugin reload closes its UI server before the repository, so the fresh instance can take the port — if you upgrade from a version that predates this, restart the service once (`opencode service restart`) to clear a stale instance.
+
+## OpenChamber companion
+
+[openchamber-tokentrail-extension](https://github.com/fsodano/openchamber-tokentrail-extension) is a read-only OpenChamber extension for this server: a rail side panel (server live/down, version, port, db path, this project's spend + smells, current session's spend + smells, an *Open dashboard* button that opens `http://localhost:4319` in OpenChamber's browser panel) and a host-drawn Work Status section ("TokenTrail") with a live dot, a dashboard chip, spend, and the top smell or recurring trap. It talks to this server's HTTP API through its own local service — no MCP involved. Install it in OpenChamber's Settings → Extensions.
 
 ## Privacy
 

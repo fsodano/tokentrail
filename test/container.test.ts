@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildContainer, type RuntimeContext } from "../src/composition/container.ts"
@@ -50,6 +50,27 @@ describe("container lifecycle", () => {
     expect(third.ui?.port).toBe(PORT)
     await third.dispose()
     await second.dispose()
+  })
+
+  test("enabled:false builds an inert container: no db file, no ui server", async () => {
+    const dbPath = join(dir, "disabled.db")
+    const container = await buildContainer({ ...fakeCtx(dbPath), options: { port: PORT, dbPath, enabled: false } })
+    expect(container.ui).toBeUndefined()
+    await container.dispose()
+    expect(existsSync(dbPath)).toBe(false)
+  })
+
+  test("a .tokentrail-disable marker in the project opts out too", async () => {
+    writeFileSync(join(dir, ".tokentrail-disable"), "")
+    try {
+      const dbPath = join(dir, "marker.db")
+      const container = await buildContainer(fakeCtx(dbPath))
+      expect(container.ui).toBeUndefined()
+      await container.dispose()
+      expect(existsSync(dbPath)).toBe(false)
+    } finally {
+      rmSync(join(dir, ".tokentrail-disable"))
+    }
   })
 })
 
