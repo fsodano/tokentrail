@@ -56,7 +56,7 @@ shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative 
 }
 ```
 
-When two projects load the plugin, the first instance holds the port; every instance still writes to the same SQLite file (WAL), so the UI at :4319 shows all of them.
+When two projects load the plugin, the first instance holds the port; every instance still writes to the same SQLite file (WAL), so the UI at :4319 shows all of them. A plugin reload closes its UI server before the repository, so the fresh instance can take the port — if you upgrade from a version that predates this, restart the service once (`opencode service restart`) to clear a stale instance.
 
 ## Privacy
 
