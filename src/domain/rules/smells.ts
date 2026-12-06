@@ -3,6 +3,7 @@
 
 import { estimateTokens } from "./estimate.ts"
 import { computeDelta } from "./delta.ts"
+import { computeBlame } from "./blame.ts"
 import type { Compaction, ToolCall, Turn } from "../entities/trace.ts"
 import type { TokenSmell } from "../entities/smell.ts"
 import {
@@ -148,6 +149,7 @@ export function analyze(
   opts: { auxCost?: number; revertedCost?: number; inputPricePerToken?: number } = {},
 ): import("../entities/smell.ts").SessionAnalysis {
   const delta = computeDelta(turns, toolCalls, compactions, opts.inputPricePerToken)
+  const blame = computeBlame(turns, toolCalls, compactions)
   const cliff = findCacheCliffs(turns)
   const smells = [...findThrashLoops(toolCalls), ...findContextBombs(toolCalls), ...(cliff ? [cliff] : [])]
   const severityOrder = { high: 0, medium: 1 }
@@ -157,6 +159,7 @@ export function analyze(
     session: sessionRef,
     smells,
     delta,
+    blame,
     totals: {
       steps: turns.length,
       cost: turns.reduce((s, t) => s + t.cost, 0),
