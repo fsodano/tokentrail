@@ -46,6 +46,7 @@ type AnyEvent = {
 export class OpencodeV2Ingestion {
   private readonly repo: TraceRepository
   private toolNames = new Map<string, string>()
+  private directorySeen = new Set<string>()
 
   constructor(repo: TraceRepository) {
     this.repo = repo
@@ -71,6 +72,14 @@ export class OpencodeV2Ingestion {
       }
       const sessionID = str(event.data.sessionID)
       if (!sessionID) return
+      // `session.created` may have fired before this adapter subscribed (plugin
+      // reload, or a session created before install), leaving the directory
+      // null. Any later event carries it, so fill it in once per session.
+      const directory = str(event.location?.directory)
+      if (directory && !this.directorySeen.has(sessionID)) {
+        this.directorySeen.add(sessionID)
+        await this.repo.setSessionDirectory(sessionID, directory)
+      }
       switch (event.type) {
         case "session.created": {
           const model = event.data.model as { providerID?: string; id?: string } | undefined

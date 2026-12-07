@@ -66,6 +66,21 @@ describe("SQLite trace repository", () => {
     await repo.close()
   })
 
+  test("backfills a session's directory when session.created was missed", async () => {
+    const repo = await SqliteTraceRepository.open(join(dir, "t4.db"))
+    await repo.upsertSession({ ...session, sessionID: "s4", directory: undefined })
+    expect((await repo.listSessions()).find((s) => s.sessionID === "s4")?.directory).toBeUndefined()
+
+    await repo.setSessionDirectory("s4", "/work/late")
+    expect((await repo.listSessions()).find((s) => s.sessionID === "s4")?.directory).toBe("/work/late")
+
+    // a known directory is never replaced
+    await repo.setSessionDirectory("s4", "/work/other")
+    expect((await repo.listSessions()).find((s) => s.sessionID === "s4")?.directory).toBe("/work/late")
+
+    await repo.close()
+  })
+
   test("analysis: reverted spend, delta pricing, smells wired end to end", async () => {
     const repo = await SqliteTraceRepository.open(join(dir, "t2.db"))
     await repo.upsertSession({ ...session, sessionID: "s2" })

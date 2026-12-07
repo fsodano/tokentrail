@@ -11,6 +11,7 @@ function repoStub() {
     listSessions: async () => [],
     getTrace: async () => undefined,
     upsertSession: async () => undefined,
+    setSessionDirectory: async () => undefined,
     upsertTurn: async () => undefined,
     recordFirstToken: async () => undefined,
     upsertToolCall: async () => undefined,
