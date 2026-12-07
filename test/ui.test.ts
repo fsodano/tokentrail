@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
 import { UI_HTML, uiHtml } from "../src/presentation/pages/ui.ts"
 
 // The dashboard page is one template string with an inline script, so these
@@ -106,7 +107,7 @@ describe("dashboard script", () => {
     expect(UI_HTML).not.toContain('(t.worstExample || "").slice(0, 70)')
     expect(UI_HTML).not.toContain('.slice(0, 22))')
     expect(UI_HTML).toContain('class="soft wrap" title="')
-    expect(UI_HTML).toContain('class="hcell" href="')
+    expect(UI_HTML).toContain('class="hcell-link" href="')
     expect(UI_HTML).toContain('title="' + "' + esc(label) + '\"")
     expect(UI_HTML).toContain("text-overflow: ellipsis")
   })
@@ -117,5 +118,156 @@ describe("the route table is injected", () => {
     const html = uiHtml()
     expect(html).not.toContain("__TT_ROUTES__")
     expect(html).toContain('"session":"/session/"')
+  })
+})
+
+// The issue explainer: the sheet in docs/ is the source of truth for the
+// wording, and the page embeds the same copy as JSON. These assertions read
+// the shipped script; they cannot prove how the browser places the tip or
+// the panel. That was checked in a browser, not here.
+
+const SHEET = readFileSync(new URL("../docs/issue-explainer-copy.md", import.meta.url), "utf8")
+
+/** The copy map at the end of the sheet: the fenced block, parsed as JSON. */
+function sheetCopyMap(): Record<string, { label: string; tooltip: string; explain: string }> {
+  const block = SHEET.match(/```js\n([\s\S]*?)\n```/)
+  expect(block).not.toBeNull()
+  expect(block?.[1]).toBeDefined()
+  return JSON.parse(block![1]!)
+}
+
+/** The copy the page embeds in its inline script. */
+function embeddedCopyMap(): Record<string, { label: string; tooltip: string; explain: string }> {
+  const m = UI_HTML.match(/var ISSUES = (\{.*\});/)
+  expect(m).not.toBeNull()
+  expect(m?.[1]).toBeDefined()
+  return JSON.parse(m![1]!)
+}
+
+/** The keys the page wires to a label, as the script declares them. */
+function pageKeys(): string[] {
+  const m = UI_HTML.match(/var ISSUE_KEYS = \[([^\]]*)\]/)
+  expect(m).not.toBeNull()
+  expect(m?.[1]).toBeDefined()
+  return JSON.parse("[" + m![1]! + "]")
+}
+
+describe("the issue explainer copy", () => {
+  test("the sheet's copy map is strict JSON, so the page can embed it", () => {
+    // every key quoted, no trailing comma, no comment: JSON.parse is the
+    // check, and it has to accept the block as it stands in the sheet
+    const map = sheetCopyMap()
+    expect(Object.keys(map).length).toBe(22)
+    for (const [key, entry] of Object.entries(map)) {
+      expect(typeof entry.label).toBe("string")
+      expect(typeof entry.tooltip).toBe("string")
+      expect(typeof entry.explain).toBe("string")
+      expect(entry.label.length).toBeGreaterThan(0)
+      expect(entry.tooltip.length).toBeGreaterThan(0)
+      expect(entry.explain.length).toBeGreaterThan(0)
+      expect(key).toMatch(/^[a-z_]+$/)
+    }
+  })
+
+  test("the page embeds exactly the sheet's copy map", () => {
+    // the sheet is the source of truth: if a rule changes and the sheet is
+    // not updated in the same pull request, this fails
+    expect(embeddedCopyMap()).toEqual(sheetCopyMap())
+  })
+
+  test("every key the page uses exists in the sheet", () => {
+    const sheet = sheetCopyMap()
+    for (const key of pageKeys()) {
+      expect(Object.keys(sheet)).toContain(key)
+    }
+  })
+
+  test("the proposed-metrics keys stay in the sheet and off the page", () => {
+    // rule_marker, cohort and first_observed describe a dashboard that does
+    // not exist yet: they are written down, not wired to a label
+    const sheet = sheetCopyMap()
+    expect(Object.keys(sheet)).toContain("rule_marker")
+    expect(Object.keys(sheet)).toContain("cohort")
+    expect(Object.keys(sheet)).toContain("first_observed")
+    for (const key of ["rule_marker", "cohort", "first_observed"]) {
+      expect(pageKeys()).not.toContain(key)
+    }
+  })
+})
+
+describe("the issue explainer interaction", () => {
+  test("the copy is a constant in the page's inline script", () => {
+    expect(UI_HTML).toContain("var ISSUES = ")
+    expect(UI_HTML).toContain("var ISSUE_KEYS = [")
+  })
+
+  test("the tip and the panel exist", () => {
+    expect(UI_HTML).toContain('tipEl.id = "issue-tip"')
+    expect(UI_HTML).toContain('tipEl.setAttribute("role", "tooltip")')
+    expect(UI_HTML).toContain('panelEl.id = "issue-panel"')
+    expect(UI_HTML).toContain('panelEl.setAttribute("role", "dialog")')
+    expect(UI_HTML).toContain('panelEl.setAttribute("aria-labelledby", "issue-panel-label")')
+  })
+
+  test("the panel can be closed with its button, with Escape and from outside", () => {
+    expect(UI_HTML).toContain('panelEl.querySelector(".ip-close").onclick = function () { closePanel(); }')
+    expect(UI_HTML).toContain('aria-label="close explanation"')
+    expect(UI_HTML).toContain('if (e.key !== "Escape" && e.key !== "Esc") return;')
+    expect(UI_HTML).toContain("if (panelOpen) { e.preventDefault(); closePanel(); }")
+    expect(UI_HTML).toContain("if (panelOpen && !panelEl.contains(e.target)) closePanel();")
+  })
+
+  test("the tip waits a moment and is anchored to the pointer", () => {
+    expect(UI_HTML).toContain("var TIP_DELAY_MS = 220;")
+    expect(UI_HTML).toContain("tipTimer = setTimeout(function () { tipTimer = null; showTip(el, x, y); }, TIP_DELAY_MS);")
+    expect(UI_HTML).toContain("tipEl.style.left = left + \"px\"")
+    expect(UI_HTML).toContain("tipEl.style.top = top + \"px\"")
+  })
+
+  test("the tip does not flicker when the pointer moves into it", () => {
+    // the tip takes pointer events, so the pointer can travel from the label
+    // into the tip; and moving back into the label keeps it
+    expect(UI_HTML).toContain("if (to && tipEl && (to === tipEl || tipEl.contains(to))) { tipOver = true; return; }")
+    expect(UI_HTML).toContain("if (to && tipTarget && tipTarget.contains(to)) return;")
+  })
+
+  test("every explainable label is a real button with the right aria", () => {
+    // a button is reachable by keyboard and announced as a button: a span
+    // with a click handler is neither
+    expect(UI_HTML).toContain('<button type="button" class="expl"')
+    expect(UI_HTML).toContain('data-issue="\' + key + \'"')
+    expect(UI_HTML).toContain('aria-haspopup="dialog"')
+    expect(UI_HTML).toContain('aria-describedby="issue-desc-\' + key + \'"')
+    expect(UI_HTML).toContain('<button type="button" class="expl expl-dot"')
+    // the heatmap dot is a button too, and it names the smell it marks
+    expect(UI_HTML).toContain('aria-label="\' + esc(k) + \'">')
+  })
+
+  test("the click on a label opens the panel and does not navigate", () => {
+    expect(UI_HTML).toContain("e.preventDefault();")
+    expect(UI_HTML).toContain("e.stopPropagation();")
+    expect(UI_HTML).toContain("openPanel(el);")
+  })
+
+  test("the panel is headed with the label the page shows", () => {
+    // the sheet's label is the canonical name; a label the page fills in (a
+    // routing note carries the observed ratio) passes the visible text, and a
+    // sheet label that lists several variants (the empty states) takes the
+    // one that was clicked
+    expect(UI_HTML).toContain('data-label="')
+    expect(UI_HTML).toContain('el.getAttribute("data-label") || entry.label')
+    expect(UI_HTML).toContain('expl("routing_price_note", "▲ " + esc(r.priceNote), "▲ " + r.priceNote)')
+    expect(UI_HTML).toContain('expl("routing_context_note", "▲ " + esc(r.contextNote), "▲ " + r.contextNote)')
+    expect(UI_HTML).toContain('label.indexOf(" / ") === -1 ? label : html.replace(/<[^>]*>/g, "")')
+  })
+
+  test("the panel is sized in viewport units, so it cannot widen the page", () => {
+    expect(UI_HTML).toContain("width: min(560px, calc(100vw - 24px))")
+    expect(UI_HTML).toContain("#issue-panel { position: fixed;")
+  })
+
+  test("the keyboard gets the panel's close button and the label back", () => {
+    expect(UI_HTML).toContain('panelEl.querySelector(".ip-close").focus();')
+    expect(UI_HTML).toContain("if (lastFocused && document.contains(lastFocused)) lastFocused.focus();")
   })
 })
