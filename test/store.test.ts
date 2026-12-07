@@ -35,7 +35,7 @@ describe("SQLite trace repository", () => {
     const repo = await SqliteTraceRepository.open(join(dir, "t1.db"))
     await repo.upsertSession(session)
     await repo.upsertTurn(turn("m1", 0, { timeStarted: 1000 }))
-    await repo.upsertTurn(turn("m2", 0))
+    await repo.upsertTurn(turn("m2", 0, { agent: "plan", modelID: "m2-model", timeStarted: 2000 }))
     await repo.recordFirstToken("s1", "m1", 1500)
     await repo.upsertToolCall({
       sessionID: "s1",
@@ -57,6 +57,8 @@ describe("SQLite trace repository", () => {
     const summary = (await repo.listSessions()).find((s) => s.sessionID === "s1")
     expect(summary?.steps).toBe(2)
     expect(summary?.cost).toBeCloseTo(0.02, 10)
+    expect(summary?.lastAgent).toBe("plan")
+    expect(summary?.lastModel).toBe("m2-model")
 
     // idempotent redelivery: same event again must not duplicate
     await repo.upsertTurn(turn("m1", 0))

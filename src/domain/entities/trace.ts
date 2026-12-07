@@ -116,6 +116,9 @@ export type SessionSummary = Session & {
   children: number
   lastActivity: number
   avgFirstTokenMs?: number
+  /** Agent and model of the newest turn: who ran this session last. */
+  lastAgent?: string
+  lastModel?: string
 }
 
 export type VcsSnapshot = {
