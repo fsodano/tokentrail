@@ -12,6 +12,8 @@ export interface TraceRepository {
 
   // writes (ingestion adapters)
   upsertSession(row: Session): Promise<void>
+  /** Fill a session's project directory when `session.created` was missed (e.g. a plugin reload). */
+  setSessionDirectory(sessionID: string, directory: string): Promise<void>
   upsertTurn(row: Turn): Promise<void>
   recordFirstToken(sessionID: string, messageID: string, at: number): Promise<void>
   upsertToolCall(row: ToolCall): Promise<void>

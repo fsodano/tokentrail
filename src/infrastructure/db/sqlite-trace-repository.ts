@@ -300,6 +300,10 @@ export class SqliteTraceRepository implements TraceRepository {
     )
   }
 
+  async setSessionDirectory(sessionID: string, directory: string): Promise<void> {
+    this.db.run(`UPDATE sessions SET directory = ? WHERE session_id = ? AND directory IS NULL`, [directory, sessionID])
+  }
+
   async upsertTurn(row: Turn): Promise<void> {
     const seq = this.nextSeq(row.sessionID, row.messageID)
     this.db.run(
