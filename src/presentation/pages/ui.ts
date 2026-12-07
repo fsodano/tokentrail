@@ -29,12 +29,20 @@ export const UI_HTML = `<!doctype html>
     font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
   a { color: var(--accent); text-decoration: none; }
+  /* flex-wrap: nowrap: a wrapped header put a single button on a line of its
+     own, left-aligned, which read as a stray button. The buttons stay
+     together in .actions and the meta line is the part that gives way. */
   header { display: flex; align-items: center; gap: 16px; padding: 10px 16px;
     border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; z-index: 5;
-    flex-wrap: wrap; }
-  header h1 { font-size: 15px; margin: 0; letter-spacing: .5px; }
-  header .meta { color: var(--muted); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
-  header .spacer { flex: 1; }
+    flex-wrap: nowrap; }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .5px; flex: 0 0 auto; }
+  /* The meta line is the one part of the header that may be cut short: it
+     shrinks and ends in an ellipsis instead of pushing a button onto a line
+     of its own. */
+  header .meta { color: var(--muted); font-family: var(--mono); font-size: 11px;
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; overflow-wrap: normal; }
+  header .actions { display: flex; align-items: center; gap: 16px; flex: 0 0 auto; }
   button.ghost { background: none; border: 1px solid var(--border); color: var(--muted);
     border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
   button.ghost:hover { color: var(--text); border-color: var(--accent); }
@@ -55,7 +63,13 @@ export const UI_HTML = `<!doctype html>
     #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     #sidebar { border-right: none; border-bottom: 1px solid var(--border); max-height: 40vh; }
     #main { padding: 12px 12px 40px; }
-    header { gap: 8px; padding: 8px 10px; }
+    header { gap: 8px; padding: 8px 10px; flex-wrap: wrap; }
+    /* The title takes its own row and the three buttons share the next one,
+       right-aligned. The db path is the part that goes: it is the least
+       useful thing on the line and the header must not grow. */
+    header h1 { flex: 1 1 100%; }
+    header .meta { display: none; }
+    header .actions { flex: 1 1 100%; justify-content: flex-end; }
   }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 16px; }
   .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
@@ -81,7 +95,12 @@ export const UI_HTML = `<!doctype html>
   .sub { color: var(--muted); font-size: 12px; }
   /* A wide table scrolls inside its own box instead of widening the document. */
   .tablewrap { overflow-x: auto; max-width: 100%; }
-  table.wf { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  /* min-width: max-content: the table keeps the width its columns need
+     instead of shrinking to fit a narrow pane. Without it the browser
+     squeezes the one shrinkable column (the tool signature) down to its
+     minimum-content width, which overflow-wrap: anywhere allows to be a
+     single character. The overflow then scrolls inside .tablewrap. */
+  table.wf { width: 100%; min-width: max-content; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
   table.wf th { color: var(--muted); text-align: right; font-weight: 500; padding: 6px 8px;
     border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); }
   table.wf th:first-child, table.wf td:first-child { text-align: left; }
@@ -90,8 +109,10 @@ export const UI_HTML = `<!doctype html>
   table.wf tr.tool td { color: var(--muted); font-size: 11.5px; padding-left: 28px; }
   table.wf tr.tool td.dim { color: #64748b; }
   /* A tool's arguments are one long token: let it wrap instead of stretching
-     the table past the viewport. */
-  table.wf td.sig { white-space: normal; overflow-wrap: anywhere; max-width: 420px; }
+     the table past the viewport. The min-width is the invariant that stops
+     the column from collapsing to one character per line when the pane is
+     narrower than the table: the table scrolls sideways instead. */
+  table.wf td.sig { white-space: normal; overflow-wrap: anywhere; max-width: 420px; min-width: 220px; vertical-align: top; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
   .dot.ok { background: var(--green); } .dot.err { background: var(--red); } .dot.run { background: var(--amber); }
   .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10.5px;
@@ -166,10 +187,11 @@ export const UI_HTML = `<!doctype html>
 <header>
   <h1>▲ TokenTrail</h1>
   <span class="meta" id="meta"></span>
-  <span class="spacer"></span>
-  <button class="ghost" id="refresh">refresh</button>
-  <button class="ghost" id="autoref">auto 5s: off</button>
-  <button class="ghost" id="viewbtn">across sessions</button>
+  <span class="actions">
+    <button class="ghost" id="refresh">refresh</button>
+    <button class="ghost" id="autoref">auto 5s: off</button>
+    <button class="ghost" id="viewbtn">across sessions</button>
+  </span>
 </header>
 <div id="app">
   <div id="sidebar"><div class="empty">loading…</div></div>
@@ -733,9 +755,12 @@ export const UI_HTML = `<!doctype html>
           var d = deltas[c.toolID];
           var est = d ? fmt(d.outputTokens) : "";
           var cum = d ? fmt(d.cumulativeTokens) + " tok" + (d.cumulativeCostUsd != null ? " · " + fmt$(d.cumulativeCostUsd) : "") + " over " + d.lingerTurns + " turns" : "";
-          html += '<tr class="tool"><td class="left sig"><span class="dot ' + (c.status === "success" ? "ok" : c.status === "failed" ? "err" : "run") + '"></span>' + esc(c.name) +
+          // The signature spans the step and model columns: it needs room of
+          // its own, and the step column stays narrow when it does not share
+          // one with the signature.
+          html += '<tr class="tool"><td class="left sig" colspan="2"><span class="dot ' + (c.status === "success" ? "ok" : c.status === "failed" ? "err" : "run") + '"></span>' + esc(c.name) +
             ' <span class="dim">' + esc(c.inputSummary || "") + '</span></td>' +
-            '<td class="dim">est out: ' + est + '</td><td colspan="4" class="dim">' + esc(cum) + '</td><td colspan="2"></td></tr>';
+            '<td class="dim">est out: ' + est + '</td><td colspan="3" class="dim">' + esc(cum) + '</td><td colspan="2"></td></tr>';
         });
         var hidden = tools.length - shown.length;
         if (hidden > 0) {
