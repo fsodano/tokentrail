@@ -17,6 +17,7 @@ import type {
 } from "../../domain/entities/trace.ts"
 import type { PromptMutation } from "../../domain/entities/mutation.ts"
 import type { VcsSnapshot } from "../../domain/entities/trace.ts"
+import type { MetricSnapshot, RuleMarker, SpendPairRow, TrapSignatureRow } from "../../domain/entities/metrics.ts"
 import { emptyTokens } from "../../domain/entities/trace.ts"
 import type { TraceRepository } from "../../application/ports/trace-repository.ts"
 
@@ -106,6 +107,8 @@ CREATE TABLE IF NOT EXISTS runs (
   status TEXT NOT NULL,
   time INTEGER NOT NULL,
   error TEXT,
+  run_order INTEGER,
+  nudges_enabled INTEGER,
   PRIMARY KEY (session_id, status, time)
 );
 CREATE TABLE IF NOT EXISTS reverts (
@@ -144,9 +147,132 @@ CREATE TABLE IF NOT EXISTS vcs_snapshots (
   files_json TEXT,
   PRIMARY KEY (session_id, time)
 );
+CREATE TABLE IF NOT EXISTS metric_snapshots (
+  session_id TEXT PRIMARY KEY,
+  project_id TEXT,
+  directory TEXT,
+  parent_id TEXT,
+  first_observed_at INTEGER NOT NULL,
+  first_turn_started_at INTEGER,
+  last_activity_at INTEGER NOT NULL,
+  computed_at INTEGER NOT NULL,
+  definition_version TEXT NOT NULL,
+  turn_count INTEGER NOT NULL DEFAULT 0,
+  start_time_anomaly INTEGER NOT NULL DEFAULT 0,
+  is_complete INTEGER NOT NULL DEFAULT 0,
+  nudges_enabled INTEGER,
+  zero_cost_token_turns INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_missing_turns INTEGER NOT NULL DEFAULT 0,
+  turn_cost REAL NOT NULL DEFAULT 0,
+  compaction_cost REAL NOT NULL DEFAULT 0,
+  aux_cost REAL NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  context_bomb_count INTEGER NOT NULL DEFAULT 0,
+  thrash_loop_count INTEGER NOT NULL DEFAULT 0,
+  cache_cliff_count INTEGER NOT NULL DEFAULT 0,
+  blame_top_origin_name TEXT,
+  blame_top_origin_summary TEXT,
+  blame_top_origin_share REAL,
+  blame_window_steps INTEGER NOT NULL DEFAULT 0,
+  nudge_count INTEGER NOT NULL DEFAULT 0,
+  nudge_recurrence_count INTEGER,
+  nudge_eligible_count INTEGER NOT NULL DEFAULT 0,
+  revert_count INTEGER NOT NULL DEFAULT 0,
+  reverted_cost REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS metric_trap_signatures (
+  session_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  occurrences INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (session_id, kind, signature)
+);
+CREATE TABLE IF NOT EXISTS metric_spend_pairs (
+  session_id TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  turn_cost REAL NOT NULL DEFAULT 0,
+  turn_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (session_id, agent, provider_id, model_id)
+);
+CREATE TABLE IF NOT EXISTS rule_markers (
+  marker_id TEXT PRIMARY KEY,
+  directory TEXT NOT NULL,
+  rule_label TEXT NOT NULL,
+  marked_at INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns (session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_tools_session ON tool_calls (session_id, message_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_keyset ON sessions (time_created, session_id);
+CREATE INDEX IF NOT EXISTS idx_metric_snapshots_dir ON metric_snapshots (directory, first_observed_at);
+CREATE INDEX IF NOT EXISTS idx_rule_markers_dir ON rule_markers (directory, marked_at);
 `
+
+/**
+ * Idempotent column migrations.
+ *
+ * `CREATE TABLE IF NOT EXISTS` does not add columns to a table that already
+ * exists, so an install that predates these columns needs an explicit
+ * migration. Each one checks the column first, so opening the database twice
+ * (or on an already-migrated install) is a no-op and no data is touched.
+ */
+const MIGRATIONS: { table: string; column: string; ddl: string }[] = [
+  { table: "runs", column: "run_order", ddl: "ALTER TABLE runs ADD COLUMN run_order INTEGER" },
+  { table: "runs", column: "nudges_enabled", ddl: "ALTER TABLE runs ADD COLUMN nudges_enabled INTEGER" },
+  {
+    table: "tool_calls",
+    column: "nudge_key",
+    ddl: "ALTER TABLE tool_calls ADD COLUMN nudge_key TEXT",
+  },
+  {
+    table: "nudges",
+    column: "trigger_key",
+    ddl: "ALTER TABLE nudges ADD COLUMN trigger_key TEXT",
+  },
+]
+
+/**
+ * Legacy `runs` rows have no run order. They are ordered by time, and rows
+ * that share a millisecond get the same order: the tie is then visible in
+ * the data itself, and the session stays incomplete until a new terminal
+ * event is observed. Ordering tied rows by rowid instead would invent an
+ * order the rows cannot support.
+ *
+ * A session whose rows already carry distinct orders was written by the
+ * current ingestion, which allocates them from the event sequence. It is
+ * left alone: renumbering it by time would collapse a start and an end that
+ * share a millisecond, which the event sequence had already ordered.
+ */
+function migrateLegacyRunOrder(db: SqliteLike): void {
+  const sessions = db.all<{ session_id: string }>(`SELECT DISTINCT session_id FROM runs`, [])
+  for (const { session_id } of sessions) {
+    const existing = db.get<{ n: number; distinct_orders: number }>(
+      `SELECT COUNT(*) AS n, COUNT(DISTINCT run_order) AS distinct_orders FROM runs WHERE session_id = ?`,
+      [session_id],
+    )
+    if (existing && existing.n > 0 && existing.n === existing.distinct_orders) continue
+
+    const rows = db.all<{ time: number }>(
+      `SELECT DISTINCT time FROM runs WHERE session_id = ? ORDER BY time`,
+      [session_id],
+    )
+    let order = 0
+    for (const row of rows) {
+      order += 1
+      db.run(`UPDATE runs SET run_order = ? WHERE session_id = ? AND time = ?`, [order, session_id, row.time])
+    }
+  }
+}
+
+function hasColumn(db: SqliteLike, table: string, column: string): boolean {
+  const rows = db.all<{ name: string }>(`PRAGMA table_info(${table})`, [])
+  return rows.some((r) => r.name === column)
+}
 
 const MAX_OUTPUT_CHARS = 80_000
 
@@ -163,6 +289,13 @@ export class SqliteTraceRepository implements TraceRepository {
     db.exec("PRAGMA synchronous = NORMAL")
     db.exec("PRAGMA busy_timeout = 5000")
     db.exec(SCHEMA)
+    // The schema above only creates missing tables: an existing install keeps
+    // its old table shapes. Add the columns those tables lack.
+    for (const migration of MIGRATIONS) {
+      if (hasColumn(db, migration.table, migration.column)) continue
+      db.exec(migration.ddl)
+    }
+    migrateLegacyRunOrder(db)
     return new SqliteTraceRepository(db)
   }
 
@@ -298,6 +431,141 @@ export class SqliteTraceRepository implements TraceRepository {
       .map(turnFrom)
   }
 
+  /**
+   * One page of turns stored with zero cost despite tokens, keyed by
+   * (time_ended, session_id, message_id).
+   *
+   * The cursor is what lets the repair pass move past a turn it cannot
+   * price: a query that always returned the first page would ask about the
+   * same unpriceable turn forever and never reach the ones behind it.
+   */
+  async turnsMissingCostPage(
+    cursor: { timeEnded: number; sessionID: string; messageID: string },
+    limit: number,
+  ): Promise<Turn[]> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM turns
+          WHERE cost = 0
+            AND (input_tokens + cached_tokens + output_tokens + reasoning_tokens) > 0
+            AND provider_id IS NOT NULL AND model_id IS NOT NULL
+            AND (
+              time_ended > ?
+              OR (time_ended = ? AND session_id > ?)
+              OR (time_ended = ? AND session_id = ? AND message_id > ?)
+            )
+          ORDER BY time_ended, session_id, message_id
+          LIMIT ?`,
+        [
+          cursor.timeEnded,
+          cursor.timeEnded,
+          cursor.sessionID,
+          cursor.timeEnded,
+          cursor.sessionID,
+          cursor.messageID,
+          limit,
+        ],
+      )
+      .map(turnFrom)
+  }
+
+  /**
+   * Every distinct non-null `sessions.directory`.
+   *
+   * Uncapped on purpose: `listSessions()` stops at 500 rows, so a project
+   * list built from it can miss a directory that only appears later.
+   */
+  async listKnownDirectories(): Promise<string[]> {
+    return this.db
+      .all<{ directory: string }>(`SELECT DISTINCT directory FROM sessions WHERE directory IS NOT NULL`, [])
+      .map((r) => String(r.directory))
+  }
+
+  /** One page of stored sessions, ordered by (time_created, session_id). */
+  async listSessionPage(cursor: { timeCreated: number; sessionID: string }, limit: number): Promise<Session[]> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM sessions
+          WHERE (time_created > ?) OR (time_created = ? AND session_id > ?)
+          ORDER BY time_created, session_id
+          LIMIT ?`,
+        [cursor.timeCreated, cursor.timeCreated, cursor.sessionID, limit],
+      )
+      .map(sessionFrom)
+  }
+
+  /** The runs of one session, latest run order first. */
+  async listRuns(sessionID: string): Promise<Run[]> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM runs WHERE session_id = ?
+          ORDER BY (run_order IS NULL), run_order, time DESC`,
+        [sessionID],
+      )
+      .map(runFrom)
+  }
+
+  async getMetricSnapshot(sessionID: string): Promise<MetricSnapshot | undefined> {
+    const r = this.db.get<Record<string, unknown>>(`SELECT * FROM metric_snapshots WHERE session_id = ?`, [
+      sessionID,
+    ])
+    return r ? snapshotFrom(r) : undefined
+  }
+
+  async listMetricSnapshots(directory: string): Promise<MetricSnapshot[]> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM metric_snapshots WHERE directory = ? ORDER BY first_observed_at, session_id`,
+        [directory],
+      )
+      .map(snapshotFrom)
+  }
+
+  async listTrapSignatures(sessionID: string): Promise<TrapSignatureRow[]> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM metric_trap_signatures WHERE session_id = ? ORDER BY kind, signature`,
+        [sessionID],
+      )
+      .map((r) => ({
+        sessionID: String(r.session_id),
+        kind: String(r.kind),
+        signature: String(r.signature),
+        occurrences: num(r.occurrences),
+      }))
+  }
+
+  async listSpendPairs(sessionID: string): Promise<SpendPairRow[]> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM metric_spend_pairs WHERE session_id = ? ORDER BY turn_cost DESC`,
+        [sessionID],
+      )
+      .map((r) => ({
+        sessionID: String(r.session_id),
+        agent: String(r.agent),
+        providerID: String(r.provider_id),
+        modelID: String(r.model_id),
+        turnCost: num(r.turn_cost),
+        turnCount: num(r.turn_count),
+      }))
+  }
+
+  async listRuleMarkers(directory: string): Promise<RuleMarker[]> {
+    return this.db
+      .all<Record<string, unknown>>(`SELECT * FROM rule_markers WHERE directory = ? ORDER BY marked_at`, [
+        directory,
+      ])
+      .map(markerFrom)
+  }
+
+  async getRuleMarker(markerID: string): Promise<RuleMarker | undefined> {
+    const r = this.db.get<Record<string, unknown>>(`SELECT * FROM rule_markers WHERE marker_id = ?`, [
+      markerID,
+    ])
+    return r ? markerFrom(r) : undefined
+  }
+
   async updateTurnCost(sessionID: string, messageID: string, cost: number): Promise<void> {
     this.db.run(`UPDATE turns SET cost = ? WHERE session_id = ? AND message_id = ? AND cost = 0`, [
       cost,
@@ -344,6 +612,10 @@ export class SqliteTraceRepository implements TraceRepository {
 
   async upsertTurn(row: Turn): Promise<void> {
     const seq = this.nextSeq(row.sessionID, row.messageID)
+    // The stored JSON is what the turn came with: a turn that never recorded
+    // a cache-write value must not gain one by being written through the
+    // parsed token view, or "missing" would read as "zero".
+    const tokensJSON = row.tokensJSON ?? JSON.stringify(row.tokens)
     this.db.run(
       `INSERT INTO turns (session_id, message_id, agent, provider_id, model_id, finish, cost, tokens_json,
                           input_tokens, cached_tokens, output_tokens, reasoning_tokens,
@@ -373,7 +645,7 @@ export class SqliteTraceRepository implements TraceRepository {
         row.modelID ?? null,
         row.finish ?? null,
         row.cost,
-        JSON.stringify(row.tokens),
+        tokensJSON,
         row.tokens.input,
         row.tokens.cacheRead,
         row.tokens.output,
@@ -457,13 +729,57 @@ export class SqliteTraceRepository implements TraceRepository {
     )
   }
 
+  /**
+   * Record a run row.
+   *
+   * The natural key is (session_id, status, time): a redelivered event must
+   * not duplicate a run. `run_order` is a monotonic per-session counter and
+   * is preserved on a duplicate upsert, so a same-millisecond start and end
+   * event still have a defined order.
+   */
   async recordRun(row: Run): Promise<void> {
-    this.db.run(`INSERT OR IGNORE INTO runs (session_id, status, time, error) VALUES (?,?,?,?)`, [
-      row.sessionID,
-      row.status,
-      row.time,
-      row.error ?? null,
-    ])
+    const runOrder = row.runOrder ?? this.nextRunOrder(row.sessionID)
+    this.db.run(
+      `INSERT INTO runs (session_id, status, time, error, run_order, nudges_enabled)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(session_id, status, time) DO UPDATE SET
+         run_order = COALESCE(runs.run_order, excluded.run_order),
+         nudges_enabled = COALESCE(excluded.nudges_enabled, runs.nudges_enabled),
+         error = COALESCE(excluded.error, runs.error)`,
+      [
+        row.sessionID,
+        row.status,
+        row.time,
+        row.error ?? null,
+        runOrder,
+        row.nudgesEnabled === undefined ? null : row.nudgesEnabled ? 1 : 0,
+      ],
+    )
+  }
+
+  /**
+   * The next run order of a session.
+   *
+   * Allocated through the event-sequence mechanism, with one key per run so
+   * the counter keeps counting when a run is redelivered: the same key would
+   * hand back the same number twice.
+   *
+   * The counter starts above the orders the rows already carry. A session
+   * whose legacy rows were migrated on open has orders the event sequence
+   * knows nothing about, and a new run must not land on one of them.
+   */
+  private nextRunOrder(sessionID: string): number {
+    const counter = this.db.get<{ m: number | null }>(
+      `SELECT MAX(n) AS m FROM event_seq WHERE session_id = ? AND key LIKE 'run:%'`,
+      [sessionID],
+    )
+    const stored = this.db.get<{ m: number | null }>(
+      `SELECT MAX(run_order) AS m FROM runs WHERE session_id = ?`,
+      [sessionID],
+    )
+    const n = Math.max(counter?.m ?? 0, stored?.m ?? 0) + 1
+    this.db.run(`INSERT INTO event_seq (session_id, key, n) VALUES (?,?,?)`, [sessionID, `run:${n}`, n])
+    return n
   }
 
   async recordRevert(row: Revert): Promise<void> {
@@ -540,6 +856,139 @@ export class SqliteTraceRepository implements TraceRepository {
       fileCount: num(r.file_count),
       files: safeArray(r.files_json) ?? [],
     }
+  }
+
+  /**
+   * Store one session's snapshot with its trap-signature and spend-pair rows.
+   *
+   * The snapshot's primary key makes a repeated write idempotent, so a
+   * duplicate terminal event does not double-count. The child rows are
+   * replaced in the same transaction as the snapshot, so a snapshot never
+   * points at stale children.
+   */
+  async saveMetricSnapshot(
+    snapshot: MetricSnapshot,
+    trapSignatures: TrapSignatureRow[],
+    spendPairs: SpendPairRow[],
+  ): Promise<void> {
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO metric_snapshots (
+           session_id, project_id, directory, parent_id,
+           first_observed_at, first_turn_started_at, last_activity_at, computed_at, definition_version,
+           turn_count, start_time_anomaly, is_complete, nudges_enabled, zero_cost_token_turns,
+           cache_write_tokens, cache_write_missing_turns,
+           turn_cost, compaction_cost, aux_cost,
+           input_tokens, cached_tokens, output_tokens, reasoning_tokens,
+           context_bomb_count, thrash_loop_count, cache_cliff_count,
+           blame_top_origin_name, blame_top_origin_summary, blame_top_origin_share, blame_window_steps,
+           nudge_count, nudge_recurrence_count, nudge_eligible_count,
+           revert_count, reverted_cost
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           project_id = excluded.project_id,
+           directory = excluded.directory,
+           parent_id = excluded.parent_id,
+           first_observed_at = excluded.first_observed_at,
+           first_turn_started_at = excluded.first_turn_started_at,
+           last_activity_at = excluded.last_activity_at,
+           computed_at = excluded.computed_at,
+           definition_version = excluded.definition_version,
+           turn_count = excluded.turn_count,
+           start_time_anomaly = excluded.start_time_anomaly,
+           is_complete = excluded.is_complete,
+           nudges_enabled = excluded.nudges_enabled,
+           zero_cost_token_turns = excluded.zero_cost_token_turns,
+           cache_write_tokens = excluded.cache_write_tokens,
+           cache_write_missing_turns = excluded.cache_write_missing_turns,
+           turn_cost = excluded.turn_cost,
+           compaction_cost = excluded.compaction_cost,
+           aux_cost = excluded.aux_cost,
+           input_tokens = excluded.input_tokens,
+           cached_tokens = excluded.cached_tokens,
+           output_tokens = excluded.output_tokens,
+           reasoning_tokens = excluded.reasoning_tokens,
+           context_bomb_count = excluded.context_bomb_count,
+           thrash_loop_count = excluded.thrash_loop_count,
+           cache_cliff_count = excluded.cache_cliff_count,
+           blame_top_origin_name = excluded.blame_top_origin_name,
+           blame_top_origin_summary = excluded.blame_top_origin_summary,
+           blame_top_origin_share = excluded.blame_top_origin_share,
+           blame_window_steps = excluded.blame_window_steps,
+           nudge_count = excluded.nudge_count,
+           nudge_recurrence_count = excluded.nudge_recurrence_count,
+           nudge_eligible_count = excluded.nudge_eligible_count,
+           revert_count = excluded.revert_count,
+           reverted_cost = excluded.reverted_cost`,
+        [
+          snapshot.sessionID,
+          snapshot.projectID ?? null,
+          snapshot.directory ?? null,
+          snapshot.parentID ?? null,
+          snapshot.firstObservedAt,
+          snapshot.firstTurnStartedAt ?? null,
+          snapshot.lastActivityAt,
+          snapshot.computedAt,
+          snapshot.definitionVersion,
+          snapshot.turnCount,
+          snapshot.startTimeAnomaly ? 1 : 0,
+          snapshot.isComplete ? 1 : 0,
+          // null means "mixed or unknown history" and stays null: reading it
+          // as false would call an unknown nudge setting "disabled"
+          snapshot.nudgesEnabled === null ? null : snapshot.nudgesEnabled ? 1 : 0,
+          snapshot.zeroCostTokenTurns,
+          snapshot.cacheWriteTokens,
+          snapshot.cacheWriteMissingTurns,
+          snapshot.turnCost,
+          snapshot.compactionCost,
+          snapshot.auxCost,
+          snapshot.inputTokens,
+          snapshot.cachedTokens,
+          snapshot.outputTokens,
+          snapshot.reasoningTokens,
+          snapshot.contextBombCount,
+          snapshot.thrashLoopCount,
+          snapshot.cacheCliffCount,
+          snapshot.blameTopOriginName ?? null,
+          snapshot.blameTopOriginSummary ?? null,
+          snapshot.blameTopOriginShare ?? null,
+          snapshot.blameWindowSteps,
+          snapshot.nudgeCount,
+          // null means "not measured yet": the recurrence replay arrives in
+          // slice 4, and a stored zero would read as "never repeated"
+          snapshot.nudgeRecurrenceCount === null ? null : snapshot.nudgeRecurrenceCount,
+          snapshot.nudgeEligibleCount,
+          snapshot.revertCount,
+          snapshot.revertedCost,
+        ],
+      )
+      this.db.run(`DELETE FROM metric_trap_signatures WHERE session_id = ?`, [snapshot.sessionID])
+      for (const row of trapSignatures) {
+        this.db.run(
+          `INSERT INTO metric_trap_signatures (session_id, kind, signature, occurrences) VALUES (?,?,?,?)`,
+          [row.sessionID, row.kind, row.signature, row.occurrences],
+        )
+      }
+      this.db.run(`DELETE FROM metric_spend_pairs WHERE session_id = ?`, [snapshot.sessionID])
+      for (const row of spendPairs) {
+        this.db.run(
+          `INSERT INTO metric_spend_pairs (session_id, agent, provider_id, model_id, turn_cost, turn_count)
+           VALUES (?,?,?,?,?,?)`,
+          [row.sessionID, row.agent, row.providerID, row.modelID, row.turnCost, row.turnCount],
+        )
+      }
+    })
+  }
+
+  async saveRuleMarker(marker: RuleMarker): Promise<void> {
+    this.db.run(
+      `INSERT INTO rule_markers (marker_id, directory, rule_label, marked_at) VALUES (?,?,?,?)
+       ON CONFLICT(marker_id) DO UPDATE SET
+         directory = excluded.directory,
+         rule_label = excluded.rule_label,
+         marked_at = excluded.marked_at`,
+      [marker.markerID, marker.directory, marker.ruleLabel, marker.markedAt],
+    )
   }
 
   async close(): Promise<void> {
@@ -656,6 +1105,9 @@ function turnFrom(r: AnyRow): Turn {
     finish: str(r.finish),
     cost: num(r.cost),
     tokens: tokens(r.tokens_json),
+    // the raw JSON: cache-write tokens have no column, and a missing field
+    // must not read as zero
+    tokensJSON: typeof r.tokens_json === "string" ? r.tokens_json : undefined,
     timeStarted: opt(r.time_started),
     timeEnded: opt(r.time_ended),
     firstTokenLatencyMs: opt(r.first_token_latency_ms),
@@ -700,6 +1152,73 @@ function auxFrom(r: AnyRow): AuxUsage {
     source: str(r.source),
     cost: num(r.cost),
     tokens: tokens(r.tokens_json),
+  }
+}
+
+/**
+ * A stored run row.
+ *
+ * `run_order` and `nudges_enabled` are absent on legacy rows: a legacy run
+ * has no known order and no known nudge setting, so both stay undefined
+ * rather than being read as zero.
+ */
+function runFrom(r: AnyRow): Run {
+  return {
+    sessionID: String(r.session_id),
+    status: String(r.status) as Run["status"],
+    time: num(r.time),
+    error: str(r.error),
+    runOrder: r.run_order == null ? undefined : num(r.run_order),
+    nudgesEnabled: r.nudges_enabled == null ? undefined : num(r.nudges_enabled) !== 0,
+  }
+}
+
+function snapshotFrom(r: AnyRow): MetricSnapshot {
+  return {
+    sessionID: String(r.session_id),
+    projectID: str(r.project_id),
+    directory: str(r.directory),
+    parentID: str(r.parent_id),
+    firstObservedAt: num(r.first_observed_at),
+    firstTurnStartedAt: opt(r.first_turn_started_at),
+    lastActivityAt: num(r.last_activity_at),
+    computedAt: num(r.computed_at),
+    definitionVersion: String(r.definition_version),
+    turnCount: num(r.turn_count),
+    startTimeAnomaly: num(r.start_time_anomaly) !== 0,
+    isComplete: num(r.is_complete) !== 0,
+    nudgesEnabled: r.nudges_enabled == null ? null : num(r.nudges_enabled) !== 0,
+    zeroCostTokenTurns: num(r.zero_cost_token_turns),
+    cacheWriteTokens: num(r.cache_write_tokens),
+    cacheWriteMissingTurns: num(r.cache_write_missing_turns),
+    turnCost: num(r.turn_cost),
+    compactionCost: num(r.compaction_cost),
+    auxCost: num(r.aux_cost),
+    inputTokens: num(r.input_tokens),
+    cachedTokens: num(r.cached_tokens),
+    outputTokens: num(r.output_tokens),
+    reasoningTokens: num(r.reasoning_tokens),
+    contextBombCount: num(r.context_bomb_count),
+    thrashLoopCount: num(r.thrash_loop_count),
+    cacheCliffCount: num(r.cache_cliff_count),
+    blameTopOriginName: str(r.blame_top_origin_name),
+    blameTopOriginSummary: str(r.blame_top_origin_summary),
+    blameTopOriginShare: r.blame_top_origin_share == null ? undefined : num(r.blame_top_origin_share),
+    blameWindowSteps: num(r.blame_window_steps),
+    nudgeCount: num(r.nudge_count),
+    nudgeRecurrenceCount: r.nudge_recurrence_count == null ? null : num(r.nudge_recurrence_count),
+    nudgeEligibleCount: num(r.nudge_eligible_count),
+    revertCount: num(r.revert_count),
+    revertedCost: num(r.reverted_cost),
+  }
+}
+
+function markerFrom(r: AnyRow): RuleMarker {
+  return {
+    markerID: String(r.marker_id),
+    directory: String(r.directory),
+    ruleLabel: String(r.rule_label),
+    markedAt: num(r.marked_at),
   }
 }
 

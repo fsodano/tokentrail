@@ -91,6 +91,34 @@ export async function serveUi(options: {
   }
 }
 
+/**
+ * Paths whose POST body must be JSON and must not come from a foreign page.
+ *
+ * The dashboard is served on localhost, so any page in the browser can reach
+ * it. A marker moves a before/after boundary; the patch endpoint sends
+ * instructions into a live session. Both need the same guard.
+ */
+const JSON_POST_PATHS = new Set(["/api/metrics/markers", "/api/patch"])
+
+/** The hosts a local dashboard request may come from. */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"])
+
+/**
+ * Is this origin this machine's own dashboard?
+ *
+ * The port is deliberately ignored: the dashboard is served on one port and
+ * the browser sends that port in the Origin header, so a comparison against
+ * a fixed port list would reject the dashboard's own requests.
+ */
+function isLocalOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin)
+    return LOCAL_HOSTS.has(url.hostname)
+  } catch {
+    return false
+  }
+}
+
 async function route(controllers: Controller[], req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   try {
     const url = req.url ?? "/"
@@ -111,8 +139,25 @@ async function route(controllers: Controller[], req: http.IncomingMessage, res: 
       return
     }
 
+    // Guard the body-carrying posts before reading the body: a foreign page
+    // must not be able to write a marker or send a patch.
+    if (method === "POST" && JSON_POST_PATHS.has(path)) {
+      const contentType = req.headers["content-type"] ?? ""
+      if (!contentType.toLowerCase().startsWith("application/json")) {
+        res.writeHead(415, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: "content-type must be application/json" }))
+        return
+      }
+      const origin = req.headers.origin
+      if (origin && !isLocalOrigin(origin)) {
+        res.writeHead(403, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: `foreign origin: ${origin}` }))
+        return
+      }
+    }
+
     const body = await readBody(req)
-    const request: HttpRequest = { method, path, body }
+    const request: HttpRequest = { method, path, body, query: queryOf(url) }
     for (const controller of controllers) {
       if (controller.matches(request)) {
         const response = await controller.handle(request)
@@ -127,6 +172,12 @@ async function route(controllers: Controller[], req: http.IncomingMessage, res: 
     res.writeHead(500, { "content-type": "application/json" })
     res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }))
   }
+}
+
+/** The query string of a request URL, parsed. */
+function queryOf(url: string): URLSearchParams {
+  const query = url.includes("?") ? (url.slice(url.indexOf("?") + 1) ?? "") : ""
+  return new URLSearchParams(query)
 }
 
 function readBody(req: http.IncomingMessage): Promise<unknown> {

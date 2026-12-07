@@ -124,4 +124,122 @@ describe("the dashboard serves deep links", () => {
   })
 })
 
+describe("the metrics API over HTTP", () => {
+  const post = async (
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<{ status: number; body: string }> => {
+    const response = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    })
+    return { status: response.status, body: await response.text() }
+  }
+
+  test("the session series answers with the directory's points", async () => {
+    const response = await get(`/api/metrics?directory=${encodeURIComponent("/work/tokentrail")}`)
+    expect(response.status).toBe(200)
+    const body = JSON.parse(response.body)
+    expect(body.granularity).toBe("session")
+    expect(body.scope.directory).toBe("/work/tokentrail")
+  })
+
+  test("a missing directory is a bad request and an unknown one is not found", async () => {
+    expect((await get("/api/metrics")).status).toBe(400)
+    expect((await get(`/api/metrics?directory=${encodeURIComponent("/nope")}`)).status).toBe(404)
+  })
+
+  test("an unsupported granularity is a bad request", async () => {
+    const response = await get(`/api/metrics?directory=${encodeURIComponent("/work/tokentrail")}&granularity=day`)
+    expect(response.status).toBe(400)
+  })
+
+  test("a malformed marker body is a bad request", async () => {
+    const missing = await post("/api/metrics/markers", { ruleLabel: "rule" })
+    expect(missing.status).toBe(400)
+    const bad = await post("/api/metrics/markers", { directory: "/work/tokentrail" })
+    expect(bad.status).toBe(400)
+  })
+
+  test("a valid marker is created", async () => {
+    const response = await post("/api/metrics/markers", {
+      directory: "/work/tokentrail",
+      ruleLabel: "request smaller file excerpts",
+    })
+    expect(response.status).toBe(201)
+    const body = JSON.parse(response.body)
+    expect(body.ruleLabel).toBe("request smaller file excerpts")
+    expect(body.directory).toBe("/work/tokentrail")
+    expect(typeof body.markedAt).toBe("number")
+
+    // the marker shows up in the series and can be compared against
+    const series = await get(`/api/metrics?directory=${encodeURIComponent("/work/tokentrail")}&markerId=${body.markerID}`)
+    expect(series.status).toBe(200)
+    const seriesBody = JSON.parse(series.body)
+    expect(seriesBody.markers).toHaveLength(1)
+    expect(seriesBody.comparison?.status).toBe("descriptive_only")
+  })
+
+  test("a marker for an unknown directory is not found", async () => {
+    const response = await post("/api/metrics/markers", { directory: "/nope", ruleLabel: "rule" })
+    expect(response.status).toBe(404)
+  })
+
+  test("a marker post without a JSON content type is refused", async () => {
+    const response = await fetch(`http://127.0.0.1:${PORT}/api/metrics/markers`, {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ directory: "/work/tokentrail", ruleLabel: "rule" }),
+    })
+    expect(response.status).toBe(415)
+  })
+
+  test("a marker post from a foreign origin is refused", async () => {
+    const response = await post(
+      "/api/metrics/markers",
+      { directory: "/work/tokentrail", ruleLabel: "rule" },
+      { origin: "https://evil.example" },
+    )
+    expect(response.status).toBe(403)
+  })
+
+  test("a post from the dashboard's own origin is allowed", async () => {
+    // the browser sends the dashboard's own origin, port included: a guard
+    // that compared against a fixed port list would refuse the page's own
+    // requests and break the patch button
+    for (const origin of [`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]) {
+      const response = await post(
+        "/api/metrics/markers",
+        { directory: "/work/tokentrail", ruleLabel: "own origin" },
+        { origin },
+      )
+      expect(response.status).toBe(201)
+    }
+  })
+
+  test("a patch post from a foreign origin is refused too", async () => {
+    const response = await post("/api/patch", { sessionID: "ses_1" }, { origin: "https://evil.example" })
+    expect(response.status).toBe(403)
+  })
+
+  test("a patch post from the dashboard's own origin still reaches the controller", async () => {
+    // the page's own patch request must not be blocked by the new guard
+    const response = await post(
+      "/api/patch",
+      { sessionID: "ses_1" },
+      { origin: `http://localhost:${PORT}` },
+    )
+    expect(response.status).not.toBe(403)
+    expect(response.status).not.toBe(415)
+  })
+
+  test("a post without an origin is allowed", async () => {
+    // the local CLI sends no Origin header
+    const response = await post("/api/metrics/markers", { directory: "/work/tokentrail", ruleLabel: "cli rule" })
+    expect(response.status).toBe(201)
+  })
+})
+
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }))

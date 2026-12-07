@@ -26,6 +26,15 @@ export type Turn = {
   finish?: string
   cost: number
   tokens: TokenUsage
+  /**
+   * The stored `tokens_json` of this turn, verbatim.
+   *
+   * Cache-write tokens have no column: they live only inside this JSON. The
+   * parsed `tokens.cacheWrite` reads a missing value as zero, so the raw
+   * JSON is kept to tell "no cache-write tokens" apart from "the field was
+   * never recorded".
+   */
+  tokensJSON?: string
   timeStarted?: number
   timeEnded?: number
   firstTokenLatencyMs?: number
@@ -69,11 +78,27 @@ export type AuxUsage = {
   tokens: TokenUsage
 }
 
+/**
+ * One execution of a session.
+ *
+ * `idle` is a terminal status: a session whose only run-end signal is
+ * `session.idle` did finish, and its snapshot counts as complete.
+ *
+ * `runOrder` is the session's monotonic run sequence, allocated through the
+ * event sequence. It is what tells two runs apart when their timestamps share
+ * a millisecond, and it is what decides which run is the latest one.
+ *
+ * `nudgesEnabled` records whether live nudges were on for this run. An empty
+ * `nudges` table can mean nudges were disabled, not that there were zero
+ * nudges, so the setting has to be stored per run.
+ */
 export type Run = {
   sessionID: string
-  status: "started" | "succeeded" | "failed" | "interrupted"
+  status: "started" | "succeeded" | "failed" | "interrupted" | "idle"
   time: number
   error?: string
+  runOrder?: number
+  nudgesEnabled?: boolean
 }
 
 export type Revert = {

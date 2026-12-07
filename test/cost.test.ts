@@ -71,6 +71,7 @@ describe("Ingestion cost handling", () => {
       getSession: async (id) => sessions.find((s) => s.sessionID === id),
       getTurn: async (sessionID, messageID) => stored.find((t) => t.sessionID === sessionID && t.messageID === messageID),
       turnsMissingCost: async () => [],
+      turnsMissingCostPage: async () => [],
       updateTurnCost: async () => undefined,
       upsertSession: async (row) => {
         const i = sessions.findIndex((s) => s.sessionID === row.sessionID)
@@ -96,6 +97,17 @@ describe("Ingestion cost handling", () => {
       listNudges: async () => [],
       recordVcsSnapshot: async () => undefined,
       latestVcsSnapshot: async () => undefined,
+      listKnownDirectories: async () => [],
+      listSessionPage: async () => [],
+      listRuns: async () => [],
+      getMetricSnapshot: async () => undefined,
+      listMetricSnapshots: async () => [],
+      listTrapSignatures: async () => [],
+      listSpendPairs: async () => [],
+      listRuleMarkers: async () => [],
+      getRuleMarker: async () => undefined,
+      saveMetricSnapshot: async () => undefined,
+      saveRuleMarker: async () => undefined,
       close: async () => undefined,
     }
   }
