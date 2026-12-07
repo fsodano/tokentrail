@@ -1,6 +1,13 @@
 // The localhost:4319 page. Single dark view, no dependencies, no build step:
 // vanilla JS + fetch against the plugin's JSON API. Kept as one string so the
 // plugin can serve it straight from memory.
+//
+// The page is one document for every view: the path says what it shows
+// (`/session/<id>`, `/project/<key>`, `/overview`), so each view is a link
+// worth sharing. The route table is injected from `presentation/links.ts` so
+// the page and the server cannot drift apart.
+
+import { UI_ROUTES } from "../links.ts"
 
 export const UI_HTML = `<!doctype html>
 <html lang="en">
@@ -84,7 +91,8 @@ export const UI_HTML = `<!doctype html>
   table.gridt td.soft { color: var(--muted); }
   table.gridt tr.flag td { color: var(--amber); }
   .heat { display: flex; flex-wrap: wrap; gap: 4px; }
-  .hcell { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .hcell { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); font-family: var(--mono);
+    font-size: 10.5px; color: var(--muted); text-decoration: none; }
   .hcell .d { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 5px; }
   .hcell .d.bomb { background: var(--red); } .hcell .d.thrash { background: var(--amber); } .hcell .d.cliff { background: var(--accent); }
 </style>
@@ -103,10 +111,13 @@ export const UI_HTML = `<!doctype html>
   <div id="main"><div class="empty">select a session</div></div>
 </div>
 <div id="toast"></div>
+<script>window.TT = __TT_ROUTES__;</script>
 <script>
 (function () {
   "use strict";
-  var state = { sessions: [], selected: null, data: null, timer: null, auto: false, view: "session", overview: null };
+  var TT = window.TT || { session: "/session/", project: "/project/", overview: "/overview" };
+  var state = { sessions: [], projects: [], selected: null, lastSession: null, data: null,
+    timer: null, auto: false, view: "session", overview: null, project: null };
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
@@ -127,18 +138,67 @@ export const UI_HTML = `<!doctype html>
 
   function api(path, opts) { return fetch(path, opts).then(function (r) { return r.json(); }); }
 
+  // -- routing ---------------------------------------------------------------
+  // One document, many views: the path names the view, so every view is a
+  // link worth sharing. Each view writes its own path back, and the back
+  // button replays the path.
+
+  function decode(value) {
+    try { return decodeURIComponent(value); } catch (err) { return value; }
+  }
+
+  function routeFromLocation() {
+    var p = location.pathname;
+    if (p === TT.overview) return { kind: "overview" };
+    if (p.indexOf(TT.session) === 0) return { kind: "session", id: decode(p.slice(TT.session.length)) };
+    if (p.indexOf(TT.project) === 0) return { kind: "project", key: decode(p.slice(TT.project.length)) };
+    return { kind: "root" };
+  }
+
+  function sessionPath(id) { return TT.session + encodeURIComponent(id); }
+  function projectPath(key) { return TT.project + encodeURIComponent(key); }
+
+  function navigate(path, replace) {
+    try {
+      if (replace) history.replaceState({}, "", path);
+      else history.pushState({}, "", path);
+    } catch (err) { /* no history: the URL still works on reload */ }
+  }
+
+  function applyRoute(route, opts) {
+    opts = opts || {};
+    if (route.kind === "overview") { showOverview(opts); return; }
+    if (route.kind === "project") { showProject(route.key, opts); return; }
+    if (route.kind === "session") { select(route.id, opts); return; }
+    // The root shows the newest session and rewrites the path to it, so the
+    // dashboard always rests on a linkable page.
+    if (state.sessions.length) select(state.sessions[0].sessionID, { history: opts.history, replace: true });
+    else {
+      state.view = "session";
+      renderSidebar();
+      $("main").innerHTML = '<div class="empty">no traces yet — run an opencode session with the plugin loaded</div>';
+    }
+  }
+
   function loadSessions() {
     return api("/api/sessions").then(function (d) {
       state.sessions = d.sessions || [];
       $("meta").textContent = "OpenCode v" + (d.server ? d.server.version : "?") + " · " + (d.server ? d.server.dbPath : "") + " · :" + (d.server ? d.server.port : "?");
       renderSidebar();
-      if (!state.selected && state.sessions.length) select(state.sessions[0].sessionID);
     });
+  }
+
+  function visibleSessions() {
+    if (state.view === "project" && state.project) {
+      var key = state.project.key;
+      return state.sessions.filter(function (s) { return s.project && s.project.key === key; });
+    }
+    return state.sessions;
   }
 
   function sessionTree() {
     var top = [], children = {};
-    state.sessions.forEach(function (s) {
+    visibleSessions().forEach(function (s) {
       if (s.parentID) { (children[s.parentID] = children[s.parentID] || []).push(s); }
       else top.push(s);
     });
@@ -152,7 +212,10 @@ export const UI_HTML = `<!doctype html>
 
   function renderSidebar() {
     var rows = sessionTree();
-    if (!rows.length) { $("sidebar").innerHTML = '<div class="empty">no traces yet — run an opencode session with the plugin loaded</div>'; return; }
+    if (!rows.length) {
+      $("sidebar").innerHTML = '<div class="empty">no traces yet — run an opencode session with the plugin loaded</div>';
+      return;
+    }
     $("sidebar").innerHTML = rows.map(function (r) {
       var s = r.s;
       var cls = "srow" + (r.depth ? " child" : "") + (s.sessionID === state.selected ? " active" : "");
@@ -160,23 +223,58 @@ export const UI_HTML = `<!doctype html>
       return '<div class="' + cls + '" data-id="' + esc(s.sessionID) + '">' +
         '<div class="t">' + esc(label) + '</div>' +
         '<div class="d">' + fmt$(s.cost) + " · " + s.steps + " steps" +
-          (s.children ? " · " + s.children + " subs" : "") + " · " + ago(s.lastActivity) + '</div></div>';
+          (s.children ? " · " + s.children + " subs" : "") + " · " + ago(s.lastActivity) +
+          (s.project ? " · " + esc(s.project.name) : "") + '</div></div>';
     }).join("");
     Array.prototype.forEach.call($("sidebar").children, function (el) {
       el.onclick = function () { select(el.getAttribute("data-id")); };
     });
   }
 
-  function select(id) {
+  function select(id, opts) {
+    opts = opts || {};
     state.view = "session";
-    $("viewbtn").textContent = "across sessions";
+    state.project = null;
     state.selected = id;
+    state.lastSession = id;
+    $("viewbtn").textContent = "across sessions";
     renderSidebar();
     $("main").innerHTML = '<div class="empty">loading…</div>';
     api("/api/sessions/" + encodeURIComponent(id)).then(function (d) {
+      if (d && d.error) { $("main").innerHTML = '<div class="empty">' + esc(d.error) + '</div>'; return; }
       state.data = d;
       renderMain();
     }).catch(function () { $("main").innerHTML = '<div class="empty">failed to load</div>'; });
+    if (opts.history !== false) navigate(sessionPath(id), opts.replace === true);
+  }
+
+  function showOverview(opts) {
+    opts = opts || {};
+    state.view = "overview";
+    state.selected = null;
+    state.project = null;
+    $("viewbtn").textContent = "back to session";
+    renderSidebar();
+    loadOverview();
+    if (opts.history !== false) navigate(TT.overview, opts.replace === true);
+  }
+
+  function showProject(key, opts) {
+    opts = opts || {};
+    api("/api/projects").then(function (d) {
+      var projects = (d && d.projects) || [];
+      state.projects = projects;
+      var found = null;
+      projects.forEach(function (p) { if (p.key === key) found = p; });
+      state.view = "project";
+      state.selected = null;
+      state.project = found;
+      $("viewbtn").textContent = "across sessions";
+      renderSidebar();
+      if (found) renderProject(found);
+      else $("main").innerHTML = '<div class="empty">unknown project</div>';
+      if (opts.history !== false) navigate(projectPath(key), opts.replace === true);
+    }).catch(function () { $("main").innerHTML = '<div class="empty">failed to load project</div>'; });
   }
 
   function renderMain() {
@@ -189,6 +287,8 @@ export const UI_HTML = `<!doctype html>
       '<h2 style="margin:0;font-size:15px;color:var(--text);text-transform:none;letter-spacing:0">' + esc(a.session.title || a.session.sessionID) + '</h2>' +
       '<a class="link" href="opencode://session/' + esc(a.session.sessionID) + '" title="open in opencode">opencode://session/' + esc(a.session.sessionID.slice(0, 14)) + '…</a>' +
       '<button class="ghost" data-copy="' + esc(a.session.sessionID) + '">copy session id</button>' +
+      '<button class="ghost" data-copy-link="' + esc(state.data.url || "") + '">copy link</button>' +
+      (state.data.project ? '<a class="link" href="' + esc(state.data.project.path) + '" data-project="' + esc(state.data.project.key) + '">project: ' + esc(state.data.project.name) + '</a>' : '') +
       (a.session.parentID ? '<span class="tag">subagent of ' + esc(a.session.parentID.slice(0, 12)) + '…</span>' : '') +
       (t.revertedCost > 0 ? '<span class="tag" style="color:var(--red);border-color:#7f1d1d">contains reverted work</span>' : '') +
       (state.data.vcsFiles ? '<span class="tag">git: ' + state.data.vcsFiles.count + ' file(s) touched at idle</span>' : '') +
@@ -224,7 +324,7 @@ export const UI_HTML = `<!doctype html>
         return '<div class="bar-row">' +
           '<div>' + esc(label.slice(0, 46)) + '<div class="sub">est ' + fmt(d.outputTokens) + ' tokens × ' + d.lingerTurns + ' later steps</div></div>' +
           '<div class="bar-track"><div class="bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div>' +
-          '<div class="bar-num">' + fmt(d.cumulativeTokens) + ' tok' + (d.cumulativeCostUsd != null ? " · " + fmt$(d.cumulativeCostUsd) : "") + '</div></div>';
+          '<div class="bar-num">' + fmt(d.cumulativeTokens) + ' tok' + (d.cumulativeCostUsd != null ? " · " + fmt$(d.cumulativeCostUsd) : '') + '</div></div>';
       }).join("");
     }
 
@@ -279,6 +379,58 @@ export const UI_HTML = `<!doctype html>
     Array.prototype.forEach.call($("main").querySelectorAll("[data-copy]"), function (btn) {
       btn.onclick = function () { navigator.clipboard && navigator.clipboard.writeText(btn.getAttribute("data-copy")); toast("session id copied"); };
     });
+    wireLinks();
+  }
+
+  /** The links inside the main pane: copy a canonical URL, jump to a session
+   * or a project without leaving the page. */
+  function wireLinks() {
+    Array.prototype.forEach.call($("main").querySelectorAll("[data-copy-link]"), function (btn) {
+      btn.onclick = function () {
+        var value = btn.getAttribute("data-copy-link");
+        navigator.clipboard && navigator.clipboard.writeText(value);
+        toast("link copied");
+      };
+    });
+    Array.prototype.forEach.call($("main").querySelectorAll("a[data-sid]"), function (el) {
+      el.onclick = function (event) {
+        event.preventDefault();
+        select(el.getAttribute("data-sid"));
+      };
+    });
+    Array.prototype.forEach.call($("main").querySelectorAll("a[data-project]"), function (el) {
+      el.onclick = function (event) {
+        event.preventDefault();
+        showProject(el.getAttribute("data-project"));
+      };
+    });
+  }
+
+  function renderProject(p) {
+    var html = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">' +
+      '<h2 style="margin:0;font-size:15px;color:var(--text);text-transform:none;letter-spacing:0">' + esc(p.name) + '</h2>' +
+      '<span class="tag">' + esc(p.directory) + '</span>' +
+      '<button class="ghost" data-copy-link="' + esc(p.url) + '">copy link</button>' +
+      '</div>';
+    html += '<div class="stats">' +
+      stat("project cost", fmt$(p.cost), "") +
+      stat("sessions", p.sessions, "") +
+      stat("steps", p.steps, "") +
+      stat("tokens", fmt(p.tokens), "") +
+      '</div>';
+    html += "<h2>Sessions in this project</h2>";
+    var rows = state.sessions.filter(function (s) { return s.project && s.project.key === p.key; });
+    if (!rows.length) html += '<div class="sub">no sessions in this project yet</div>';
+    else {
+      html += '<table class="gridt"><tr><th>session</th><th>cost</th><th>steps</th><th>last activity</th></tr>' +
+        rows.map(function (s) {
+          var label = s.title || s.sessionID.slice(0, 18);
+          return '<tr><td><a href="' + esc(s.path) + '" data-sid="' + esc(s.sessionID) + '">' + esc(label) + '</a></td>' +
+            '<td>' + fmt$(s.cost) + '</td><td>' + s.steps + '</td><td>' + ago(s.lastActivity) + '</td></tr>';
+        }).join("") + "</table>";
+    }
+    $("main").innerHTML = html;
+    wireLinks();
   }
 
   function stat(l, v, cls) { return '<div class="stat ' + cls + '"><div class="l">' + esc(l) + '</div><div class="v">' + esc(v) + '</div></div>'; }
@@ -331,20 +483,44 @@ export const UI_HTML = `<!doctype html>
     });
   }
 
-  $("refresh").onclick = function () { loadSessions(); if (state.selected) select(state.selected); else if (state.view === "overview") loadOverview(); };
+  /** Re-render whatever the path points at, without touching the history. */
+  function refreshCurrent() {
+    if (state.view === "overview") { loadOverview(); return; }
+    if (state.view === "project") {
+      if (state.project) renderProject(state.project);
+      renderSidebar();
+      return;
+    }
+    if (state.selected) select(state.selected, { history: false });
+  }
+
+  $("refresh").onclick = function () { loadSessions().then(refreshCurrent); };
   $("viewbtn").onclick = function () {
-    if (state.view === "session") { state.view = "overview"; $("viewbtn").textContent = "back to session"; loadOverview(); }
-    else { state.view = "session"; $("viewbtn").textContent = "across sessions"; if (state.selected) select(state.selected); }
+    if (state.view === "overview") {
+      var id = state.lastSession || (state.sessions[0] && state.sessions[0].sessionID);
+      if (id) { select(id); return; }
+      state.view = "session";
+      $("viewbtn").textContent = "across sessions";
+      renderSidebar();
+      $("main").innerHTML = '<div class="empty">select a session</div>';
+      navigate("/");
+      return;
+    }
+    state.lastSession = state.selected || state.lastSession;
+    showOverview({});
   };
   $("autoref").onclick = function () {
     state.auto = !state.auto;
     $("autoref").textContent = "auto 5s: " + (state.auto ? "on" : "off");
     if (state.timer) clearInterval(state.timer);
     if (state.auto) state.timer = setInterval(function () {
-      loadSessions();
-      if (state.view === "overview") loadOverview();
+      loadSessions().then(refreshCurrent);
     }, 5000);
   };
+
+  window.addEventListener("popstate", function () {
+    applyRoute(routeFromLocation(), { history: false });
+  });
 
   function loadOverview() {
     $("main").innerHTML = '<div class="empty">analyzing sessions…</div>';
@@ -391,16 +567,17 @@ export const UI_HTML = `<!doctype html>
         var cls = k === "context_bomb" ? "bomb" : k === "thrash_loop" ? "thrash" : "cliff";
         return '<span class="d ' + cls + '"></span>';
       }).join("");
-      return '<span class="hcell" data-sid="' + esc(s.sessionID) + '" style="cursor:pointer">' + esc((s.title || s.sessionID.slice(0, 10)).slice(0, 22)) + dots + '</span>';
+      return '<a class="hcell" href="' + esc(s.path) + '" data-sid="' + esc(s.sessionID) + '">' + esc((s.title || s.sessionID.slice(0, 10)).slice(0, 22)) + dots + '</a>';
     }).join("") + '</div>';
     $("main").innerHTML = html;
-    Array.prototype.forEach.call($("main").querySelectorAll(".hcell"), function (el) {
-      el.onclick = function () { select(el.getAttribute("data-sid")); };
-    });
+    wireLinks();
   }
 
-  loadSessions();
+  loadSessions().then(function () { applyRoute(routeFromLocation(), { replace: true }); });
 })();
 </script>
 </body>
 </html>`
+
+/** The dashboard page with its route table filled in. */
+export const uiHtml = (): string => UI_HTML.replace("__TT_ROUTES__", JSON.stringify(UI_ROUTES))

@@ -23,7 +23,10 @@ import { SessionsController } from "../presentation/controllers/sessions-control
 import { AnalysisController } from "../presentation/controllers/analysis-controller.ts"
 import { PatchController } from "../presentation/controllers/patch-controller.ts"
 import { OverviewController } from "../presentation/controllers/overview-controller.ts"
+import { ProjectsController } from "../presentation/controllers/projects-controller.ts"
 import { BuildOverviewUseCase } from "../application/use-cases/overview.ts"
+import { ListProjectsUseCase } from "../application/use-cases/list-projects.ts"
+import { Links } from "../presentation/links.ts"
 import type { TraceRepository } from "../application/ports/trace-repository.ts"
 
 /** Structural view of the OpenCode V2 plugin context. */
@@ -115,6 +118,7 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   // use cases
   const analyzeSession = new AnalyzeSessionUseCase(repo, prices)
   const listSessions = new ListSessionsUseCase(repo)
+  const listProjects = new ListProjectsUseCase(repo)
   const buildPatch = new BuildAgentsPatchUseCase(analyzeSession)
   const buildOverview = new BuildOverviewUseCase(repo, analyzeSession)
   const prompter = new OpencodeSessionPrompter((input) => ctx.session.prompt(input))
@@ -139,8 +143,12 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   backfill.catch((err) => log(`[tokentrail] cost backfill failed: ${describe(err)}`))
 
   // presentation
+  // The canonical origin every link is built from: the dashboard is served on
+  // localhost, and the links have to work outside this process (the OpenChamber
+  // companion opens them in a browser).
+  const links = new Links(`http://localhost:${port}`)
   const controllers = [
-    new SessionsController(listSessions, { version: ctx.app.version, port, dbPath }),
+    new SessionsController(listSessions, { version: ctx.app.version, port, dbPath }, links),
     new AnalysisController(
       analyzeSession,
       (sessionID) => repo.getTrace(sessionID),
@@ -149,9 +157,11 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
         const snap = await repo.latestVcsSnapshot(sessionID)
         return snap ? { time: snap.time, count: snap.fileCount, names: snap.files } : undefined
       },
+      links,
     ),
     new PatchController(buildPatch, prompter),
-    new OverviewController(buildOverview),
+    new OverviewController(buildOverview, links),
+    new ProjectsController(listProjects, links),
   ]
 
   // UI server (another instance may already hold the port; traces still land in the shared db)

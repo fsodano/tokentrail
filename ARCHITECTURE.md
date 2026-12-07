@@ -44,6 +44,8 @@ TokenTrail follows clean architecture: dependencies point inward, toward the dom
 
 TypeScript is strict with `erasableSyntaxOnly`: no enums, no parameter properties — the same source runs under Bun (the OpenCode server) and under Node's native type stripping.
 
+`presentation/links.ts` owns the canonical URL shapes (`/session/<id>`, `/project/<key>`, `/overview`). The dashboard page is a string of inline JavaScript and cannot import it, so the route table is injected into the page instead — the server, the page and the API clients therefore always agree on where a session lives.
+
 ## The data flow
 
 1. `OpencodeV2Ingestion` subscribes to the server's public event stream (`session.step.*`, `session.tool.*`, `session.compaction.*`, …) and maps events onto `TraceRepository` writes. Ingestion never throws into the host; it is idempotent (upserts keyed by natural IDs) because durable events may redeliver.
