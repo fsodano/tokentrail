@@ -34,6 +34,57 @@ describe("dashboard layout", () => {
   })
 })
 
+describe("the header cannot leave a button on a line of its own", () => {
+  // The defect: the header was a wrapping flex row with the title, the meta
+  // line, a spacer and three buttons as separate items. When the row ran
+  // out of room the flex algorithm broke between the buttons, and the last
+  // one landed alone on a second row at the left edge, which read as a
+  // stray button. The buttons now share one container that never breaks,
+  // and the meta line is the part that gives way.
+
+  test("the three buttons share one container that cannot break", () => {
+    expect(UI_HTML).toContain('<span class="actions">')
+    const actions = UI_HTML.match(/<span class="actions">([\s\S]*?)<\/span>/)?.[1]
+    expect(actions).toBeDefined()
+    expect(actions!.match(/<button class="ghost"/g)).toHaveLength(3)
+    // the buttons are inside the container, not beside it
+    expect(UI_HTML).not.toMatch(/<span class="actions"><\/span>\s*<button/)
+  })
+
+  test("the actions container does not shrink, so a button never loses its width", () => {
+    const rule = UI_HTML.match(/header \.actions \{[^}]*\}/)?.[0]
+    expect(rule).toBeDefined()
+    expect(rule!).toContain("flex: 0 0 auto")
+  })
+
+  test("the header does not wrap at the default width", () => {
+    const rule = UI_HTML.match(/header \{[^}]*\}/)?.[0]
+    expect(rule).toBeDefined()
+    expect(rule!).toContain("flex-wrap: nowrap")
+  })
+
+  test("the meta line gives way instead of pushing a button down", () => {
+    // it shrinks and ends in an ellipsis rather than wrapping to its own row
+    const rule = UI_HTML.match(/header \.meta \{[^}]*\}/)?.[0]
+    expect(rule).toBeDefined()
+    expect(rule!).toContain("min-width: 0")
+    expect(rule!).toContain("text-overflow: ellipsis")
+    expect(rule!).toContain("white-space: nowrap")
+  })
+
+  test("on a narrow viewport the title takes one row and the buttons the next", () => {
+    expect(UI_HTML).toMatch(
+      /@media \(max-width: 760px\)[\s\S]*header h1 \{ flex: 1 1 100%; \}[\s\S]*header \.actions \{ flex: 1 1 100%; justify-content: flex-end; \}/,
+    )
+  })
+
+  test("the spacer that pushed the buttons right is gone", () => {
+    // the meta line's flex-grow does that job now
+    expect(UI_HTML).not.toContain("header .spacer")
+    expect(UI_HTML).not.toContain('class="spacer"')
+  })
+})
+
 describe("the waterfall table cannot collapse a column", () => {
   // The defect: the tool-call row puts the tool name and its input summary in
   // the first cell, which was the only shrinkable cell in a table whose other
