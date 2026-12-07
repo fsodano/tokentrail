@@ -83,7 +83,12 @@ export type MetricsComparison = {
     totalCost: number | null
     contextBombs: number | null
   }
+  /** Sessions inside this marker's windows that crossed a marker boundary. */
   excludedMixedSessions: number
+  /**
+   * Sessions inside this marker's windows left out of the cohorts because
+   * their first turn started before the session was first observed.
+   */
   excludedStartTimeAnomalies: number
 }
 
@@ -357,9 +362,24 @@ export class BuildMetricsUseCase implements BuildMetrics {
     let excludedMixed = 0
     let excludedAnomalies = 0
 
+    // The two time windows this marker owns: the one before it, starting at
+    // the previous marker (or at the start of history for the first one), and
+    // the one after it, ending at the next marker. A session whose activity
+    // lies entirely outside both belongs to another marker's comparison, so
+    // this one neither counts it in a cohort nor reports it as excluded.
+    const inMarkerWindows = (point: SessionPoint): boolean => {
+      const beforeStart = previous ? previous.markedAt : Number.NEGATIVE_INFINITY
+      const afterEnd = next ? next.markedAt : Number.POSITIVE_INFINITY
+      const overlapsBefore = point.firstObservedAt < markedAt && point.lastActivityAt >= beforeStart
+      const overlapsAfter = point.lastActivityAt >= markedAt && point.firstObservedAt < afterEnd
+      return overlapsBefore || overlapsAfter
+    }
+
     for (const point of complete) {
       if (point.startTimeAnomaly) {
-        excludedAnomalies += 1
+        // The anomaly count covers this marker's windows only, so it
+        // describes the same sessions as the cohort it excludes them from.
+        if (inMarkerWindows(point)) excludedAnomalies += 1
         continue
       }
       // A session that crosses a marker boundary belongs to neither side of

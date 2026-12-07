@@ -576,6 +576,28 @@ describe("the marker cohorts", () => {
     await repo.recordRun({ sessionID, status: "succeeded", time: ended })
   }
 
+  /**
+   * A session whose first turn started before its own row was created:
+   * the start-time anomaly the comparison leaves out.
+   */
+  const seedAnomalousSession = async (
+    repo: SqliteTraceRepository,
+    sessionID: string,
+    created: number,
+    ended: number,
+  ) => {
+    await repo.upsertSession({
+      sessionID,
+      directory: "/work/demo",
+      source: "opencode",
+      timeCreated: created,
+      timeUpdated: ended,
+    })
+    // the turn started before the session row was created
+    await repo.upsertTurn(turn(sessionID, "m1", { cost: 0.1, timeStarted: created - 5000, timeEnded: ended }))
+    await repo.recordRun({ sessionID, status: "succeeded", time: ended })
+  }
+
   test("a marker splits the sessions into a before and an after cohort", async () => {
     const repo = await SqliteTraceRepository.open(join(dir, "cohort.db"))
     const metrics = new BuildMetricsUseCase(repo)
@@ -645,6 +667,46 @@ describe("the marker cohorts", () => {
     expect(series.comparison?.before.sessions).toBe(1)
     // the ancient one is outside it, and belongs to neither cohort
     expect(series.comparison?.excludedMixedSessions).toBe(1)
+    await repo.close()
+  })
+
+  test("the excluded anomaly count covers only the marker's own windows", async () => {
+    const repo = await SqliteTraceRepository.open(join(dir, "anomaly-scope.db"))
+    const metrics = new BuildMetricsUseCase(repo)
+    const markers = new RecordRuleMarkerUseCase(repo)
+
+    const first = await markers.execute({ directory: "/work/demo", ruleLabel: "first rule" })
+    const firstAt = first?.markedAt ?? 0
+
+    // an anomalous session that is older than the first marker: it belongs
+    // to the first marker's window, not to the second marker's
+    await seedAnomalousSession(repo, "ancient-anomaly", firstAt - 20_000, firstAt - 15_000)
+    // and a normal one from the same era: it is still reported as mixed
+    await seedSession(repo, "ancient-normal", firstAt - 30_000, firstAt - 25_000)
+
+    // the second marker is later, with a window of its own before it
+    await Bun.sleep(1100)
+    const second = await markers.execute({ directory: "/work/demo", ruleLabel: "second rule" })
+    const secondAt = second?.markedAt ?? 0
+
+    // an anomalous session inside the second marker's before window
+    await seedAnomalousSession(repo, "recent-anomaly", firstAt + 100, secondAt - 100)
+    // and a normal one, to show the cohort itself is not affected
+    await seedSession(repo, "recent", firstAt + 200, secondAt - 200)
+    await metrics.refreshAll()
+
+    const series = await metrics.execute({ directory: "/work/demo", markerId: second?.markerID })
+    // only the anomalous session inside this marker's window is excluded:
+    // the ancient one is outside it, so this comparison does not report it
+    expect(series.comparison?.excludedStartTimeAnomalies).toBe(1)
+    // the ancient anomaly is not reported as mixed either: it is not a
+    // session this comparison looked at, but the normal ancient one still
+    // is
+    expect(series.comparison?.excludedMixedSessions).toBe(1)
+    // the normal session is still in the before cohort
+    expect(series.comparison?.before.sessions).toBe(1)
+    // the series-level count still covers every anomaly in the directory
+    expect(series.excludedStartTimeAnomalies).toBe(2)
     await repo.close()
   })
 

@@ -100,20 +100,25 @@ export async function serveUi(options: {
  */
 const JSON_POST_PATHS = new Set(["/api/metrics/markers", "/api/patch"])
 
-/** The hosts a local dashboard request may come from. */
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"])
-
 /**
  * Is this origin this machine's own dashboard?
  *
- * The port is deliberately ignored: the dashboard is served on one port and
- * the browser sends that port in the Origin header, so a comparison against
- * a fixed port list would reject the dashboard's own requests.
+ * The dashboard is served on one host and port, and the browser sends both:
+ * the page's own requests carry an `Origin` of `scheme://host:port` and a
+ * `Host` header of `host:port`, where the host and port are the ones the
+ * page was reached at. Comparing those two admits the dashboard's own
+ * requests, whether the page was opened at `127.0.0.1:4319` or
+ * `localhost:4319`, and refuses a page served from any other local port:
+ * `http://localhost:9999` is a different origin, and a foreign page there
+ * must not be able to move a marker or send a patch into a live session.
  */
-function isLocalOrigin(origin: string): boolean {
+function isOwnOrigin(origin: string, host: string | undefined): boolean {
+  if (!host) return false
   try {
     const url = new URL(origin)
-    return LOCAL_HOSTS.has(url.hostname)
+    // `host` keeps the port when there is one; `hostname` drops it. Both
+    // sides are lowercased because a hostname is case-insensitive.
+    return url.host.toLowerCase() === host.toLowerCase()
   } catch {
     return false
   }
@@ -149,7 +154,7 @@ async function route(controllers: Controller[], req: http.IncomingMessage, res: 
         return
       }
       const origin = req.headers.origin
-      if (origin && !isLocalOrigin(origin)) {
+      if (origin && !isOwnOrigin(origin, req.headers.host)) {
         res.writeHead(403, { "content-type": "application/json" })
         res.end(JSON.stringify({ error: `foreign origin: ${origin}` }))
         return
