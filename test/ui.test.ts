@@ -389,6 +389,26 @@ describe("the issue explainer interaction", () => {
     expect(UI_HTML).toContain('expl("per_turn_attribution", "per-turn attribution")')
   })
 
+  test("every empty state the page renders is in the sheet's list", () => {
+    // The sheet lists the strings the page renders when a panel is empty.
+    // A page string that is not in the list is copy nobody can reach.
+    const sheet = sheetCopyMap()
+    const listed = sheet["empty_state"]?.label ?? ""
+    for (const state of [
+      "no steps recorded",
+      "no data",
+      "no per-turn spend recorded yet",
+      "no repeated habits yet",
+      "none detected — clean run",
+      "no sizable tool outputs",
+      "no carried tool outputs in the current window",
+    ]) {
+      expect(listed).toContain(state)
+    }
+    // and the page's own per-turn empty state is one of them
+    expect(UI_HTML).toContain('expl("empty_state", "no per-turn spend recorded yet")')
+  })
+
   test("the cohort explainer is on the before/after card", () => {
     expect(UI_HTML).toContain('expl("cohort"')
   })

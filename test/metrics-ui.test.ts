@@ -20,14 +20,21 @@ function inlineScript(): string {
   return app!
 }
 
+/** The copy the page embeds in its inline script. */
+function embeddedCopyMap(): Record<string, { label: string; tooltip: string; explain: string }> {
+  const m = UI_HTML.match(/var ISSUES = (\{.*\});/)
+  expect(m).not.toBeNull()
+  expect(m?.[1]).toBeDefined()
+  return JSON.parse(m![1]!)
+}
+
 /**
  * Cut one top-level function out of the script, braces balanced.
  *
  * The page's script is one big IIFE, so the function bodies are indented and
  * the closing brace sits at a known indent. Brace counting is safer than a
  * regex because the bodies contain braces of their own.
- */
-function extractFunction(name: string): string {
+ */function extractFunction(name: string): string {
   const src = inlineScript()
   const start = src.indexOf(`function ${name}(`)
   expect(start).toBeGreaterThan(-1)
@@ -260,6 +267,23 @@ describe("the metrics view keeps the promises the proposal makes", () => {
   test("the metrics tab shows the per-turn spend share per pair", () => {
     expect(UI_HTML).toContain("function renderPerTurnSpend(points)")
     expect(UI_HTML).toContain("Per-turn spend by pair")
+  })
+
+  test("the per-turn table's empty state is one of the sheet's listed states", () => {
+    // The sheet lists the strings the page renders when a panel is empty.
+    expect(UI_HTML).toContain('expl("empty_state", "no per-turn spend recorded yet")')
+  })
+
+  test("the per-turn copy names both reasons the two totals can differ", () => {
+    // Attribution is the point of the two views; coverage is the second
+    // reason a reader will see: a session whose snapshot is not current yet
+    // contributes nothing to the per-turn series.
+    const copy = embeddedCopyMap()
+    expect(copy["per_turn_attribution"]?.explain).toContain("attribution")
+    expect(copy["per_turn_attribution"]?.explain).toContain("metric snapshot has been computed")
+    expect(copy["per_turn_attribution"]?.explain).toContain("lower than the routing table's live total")
+    // and the whole-session entry says its own total is the live figure
+    expect(copy["routing_attribution"]?.explain).toContain("total is the live figure")
   })
 
   test("the page says plainly that a marker is a declaration, not a proof", () => {
