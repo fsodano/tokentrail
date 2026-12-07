@@ -541,14 +541,19 @@ export class SqliteTraceRepository implements TraceRepository {
         `SELECT * FROM metric_spend_pairs WHERE session_id = ? ORDER BY turn_cost DESC`,
         [sessionID],
       )
-      .map((r) => ({
-        sessionID: String(r.session_id),
-        agent: String(r.agent),
-        providerID: String(r.provider_id),
-        modelID: String(r.model_id),
-        turnCost: num(r.turn_cost),
-        turnCount: num(r.turn_count),
-      }))
+      .map(spendPairFrom)
+  }
+
+  async listSpendPairsForSessions(sessionIDs: string[]): Promise<SpendPairRow[]> {
+    // An empty `IN ()` is a syntax error, so the empty case returns early.
+    if (!sessionIDs.length) return []
+    const placeholders = sessionIDs.map(() => "?").join(",")
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM metric_spend_pairs WHERE session_id IN (${placeholders}) ORDER BY turn_cost DESC`,
+        sessionIDs,
+      )
+      .map(spendPairFrom)
   }
 
   async listRuleMarkers(directory: string): Promise<RuleMarker[]> {
@@ -1219,6 +1224,17 @@ function markerFrom(r: AnyRow): RuleMarker {
     directory: String(r.directory),
     ruleLabel: String(r.rule_label),
     markedAt: num(r.marked_at),
+  }
+}
+
+function spendPairFrom(r: AnyRow): SpendPairRow {
+  return {
+    sessionID: String(r.session_id),
+    agent: String(r.agent),
+    providerID: String(r.provider_id),
+    modelID: String(r.model_id),
+    turnCost: num(r.turn_cost),
+    turnCount: num(r.turn_count),
   }
 }
 

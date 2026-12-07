@@ -135,6 +135,21 @@ export const UI_HTML = `<!doctype html>
   table.gridt tr.note-price td { color: var(--amber); }
   table.gridt tr.note-context td { color: var(--accent); }
   .note { display: block; font-family: inherit; font-size: 12px; margin-top: 2px; }
+  /* The two attributions sit beside each other: the whole-session routing
+     table and the per-turn spend series. The routing table has ten columns
+     and the series six, so the table gets the wider track; the grid's
+     minmax(0, 1fr) keeps the wide table from pushing the pane wider than
+     the viewport, and the single column at the narrow end keeps both
+     readable on a phone. */
+  .routing { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 16px; align-items: start; }
+  /* Below the two-column threshold the series goes under the table. */
+  @media (max-width: 1100px) {
+    .routing { grid-template-columns: minmax(0, 1fr); }
+  }
+  .routing .rcol { min-width: 0; }
+  .routing .rhead { font-size: 12px; color: var(--accent); letter-spacing: .4px;
+    margin-bottom: 4px; }
   .heat { display: flex; flex-wrap: wrap; gap: 4px; }
   .hcell { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); font-family: var(--mono);
     font-size: 10.5px; color: var(--muted); text-decoration: none; max-width: 240px;
@@ -153,6 +168,11 @@ export const UI_HTML = `<!doctype html>
     text-align: inherit; cursor: help; }
   .expl:hover { text-decoration: underline dotted var(--accent); }
   .expl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  /* An explainer that is also a control keeps the control's look: the
+     explainer's own rule resets every button's appearance. */
+  .expl.ghost { background: none; border: 1px solid var(--border); color: var(--muted);
+    border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+  .expl.ghost:hover { color: var(--text); border-color: var(--accent); text-decoration: none; }
   /* A heatmap dot is an explainer button: the dot itself stays the dot. */
   .expl-dot { display: inline-block; line-height: 0; }
   .expl-dot .d { margin-left: 5px; }
@@ -181,6 +201,124 @@ export const UI_HTML = `<!doctype html>
   .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
     clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
   [hidden] { display: none !important; }
+
+  /* -- the metrics view ---------------------------------------------------- */
+  /* The tab strip sits below the header, not inside it. The header keeps its
+     three buttons in one unwrappable container (PR #28); adding a fourth
+     button there would either wrap or squeeze the existing ones. A separate
+     row gives the metrics view a reachable tab without touching that
+     layout. */
+  .tabs { display: flex; gap: 4px; padding: 0 16px; background: var(--panel);
+    border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tabs .tab { padding: 7px 12px; color: var(--muted); font-size: 12.5px; white-space: nowrap;
+    border-bottom: 2px solid transparent; }
+  .tabs .tab:hover { color: var(--text); }
+  .tabs .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  /* The metrics toolbar wraps instead of overflowing: a wide row of controls
+     would push the page sideways, and the page must never scroll
+     horizontally. */
+  .mtools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .mtools label { color: var(--muted); font-size: 12px; }
+  .mtools select, .mtools input[type="text"] { background: var(--panel2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12.5px;
+    font-family: inherit; max-width: 100%; }
+  .mtools select { max-width: min(320px, 100%); }
+  .mtools input[type="text"] { min-width: 180px; flex: 1 1 200px; }
+  .mtools button.ghost { white-space: nowrap; }
+  /* The explainer that names what the marker control records. It sits
+     beside the button, because an explainer is a <button> and two nested
+     buttons render as the inner one only. */
+  .mtools .mlab { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  /* The marker's own line: the label the user typed plus the time the server
+     stamped. It states in plain words that a marker is a declaration. */
+  .mnote { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0 0 14px; }
+  /* The scope line: history start, point count and what was left out. A short
+     series must announce its own length, so a handful of dots cannot read as
+     a trend. */
+  .mscope { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 12px;
+    font-family: var(--mono); margin-bottom: 16px; }
+  .mscope b { color: var(--text); font-weight: 600; }
+  /* The charts sit in a responsive grid: two columns on a wide pane, one on a
+     narrow one. The grid's minmax(0, 1fr) keeps a wide chart from pushing the
+     pane wider than the viewport. */
+  .mcharts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    gap: 14px; }
+  .mchart { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px 6px; min-width: 0; }
+  .mchart .ct { font-size: 12.5px; color: var(--text); font-weight: 600; }
+  .mchart .cs { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  /* The SVG scales with its box instead of a fixed width, so the chart fits a
+     360px phone and a 1440px desktop without a horizontal scroll. */
+  .mchart svg { width: 100%; height: auto; display: block; margin-top: 6px; }
+  .mchart .axis { fill: var(--muted); font-size: 9.5px; font-family: var(--mono); }
+  .mchart .grid { stroke: var(--border); stroke-width: 1; }
+  /* The x-axis caption, below the SVG. It has to be HTML: the explainer
+     is a <button>, and a button inside an SVG <text> is dropped by the
+     browser, which would leave the chart without a label. The negative
+     margin pulls it up into the space the SVG's bottom padding leaves. */
+  .mchart .maxis { color: var(--muted); font-size: 10.5px; text-align: center;
+    font-family: var(--mono); margin-top: -12px; }
+  /* A session point: the accent colour is a plain session dot. */
+  .mchart .pt { fill: var(--accent); }
+  /* A muted point: an incomplete session, a start-time anomaly, or a session
+     whose activity crosses the marker. Muted, not hidden: the session
+     happened, it just cannot be counted. */
+  .mchart .pt.muted { fill: #475569; }
+  .mchart .pt.warn { fill: var(--amber); }
+  .mchart .marker { stroke: var(--amber); stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .mchart .marker-label { fill: var(--amber); font-size: 9.5px; font-family: var(--mono); }
+  /* The legend under the charts: which dot is which. */
+  .mlegend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted);
+    font-size: 11.5px; margin: 12px 0 4px; }
+  .mlegend .k { display: inline-flex; align-items: center; gap: 6px; }
+  .mlegend .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .mlegend .sw.session { background: var(--accent); }
+  .mlegend .sw.muted { background: #475569; }
+  .mlegend .sw.warn { background: var(--amber); }
+  /* The before/after card. The two cohorts sit side by side, each with its
+     own session count, and the delta is a plain number: no arrow, no
+     percentage badge, no colour that calls a difference an improvement. */
+  .mcard { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; margin-top: 16px; }
+  .mcard .ch { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+  .mcard .cs2 { color: var(--muted); font-size: 11.5px; }
+  .mcohorts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: 12px; margin-top: 10px; }
+  .mcohort { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 9px 11px; }
+  .mcohort .cn { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  .mcohort .cc { font-family: var(--mono); font-size: 12px; color: var(--text); margin-top: 3px; }
+  .mcohort table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; }
+  .mcohort td { padding: 2px 0; }
+  .mcohort td.k { color: var(--muted); }
+  .mcohort td.v { text-align: right; font-family: var(--mono); }
+  .mdelta { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+  .mdelta .dr { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; margin-top: 5px; }
+  .mdelta .dr span.k { color: var(--muted); }
+  .mdelta .dr span.v { font-family: var(--mono); color: var(--text); margin-left: 6px; }
+  /* The "descriptive only" stamp. A difference is not a cause, and the card
+     says so on its face. */
+  .mstamp { display: inline-block; border: 1px solid var(--amber); color: var(--amber);
+    border-radius: 5px; padding: 1px 7px; font-size: 11px; letter-spacing: .4px; }
+  /* The marker list: every marker of the directory, newest last. */
+  .mmarkers { margin-top: 16px; }
+  .mmarkers table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .mmarkers th { color: var(--muted); text-align: left; font-weight: 500; padding: 5px 8px;
+    border-bottom: 1px solid var(--border); }
+  .mmarkers td { padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  .mmarkers td.mono { font-family: var(--mono); color: var(--muted); }
+  /* The raw session points under the charts: a table of what the dots are,
+     so a reader can check the numbers instead of trusting the picture. */
+  .mpoints { margin-top: 16px; }
+  .mpoints .tablewrap { margin-top: 6px; }
+  table.mpt { width: 100%; min-width: max-content; border-collapse: collapse; font-size: 12px; }
+  table.mpt th { color: var(--muted); text-align: right; font-weight: 500; padding: 5px 8px;
+    border-bottom: 1px solid var(--border); }
+  table.mpt th:first-child, table.mpt td:first-child { text-align: left; }
+  table.mpt td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: right;
+    font-family: var(--mono); white-space: nowrap; }
+  table.mpt td.left { text-align: left; font-family: inherit; white-space: normal; }
+  table.mpt tr.excluded td { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -193,6 +331,11 @@ export const UI_HTML = `<!doctype html>
     <button class="ghost" id="viewbtn">across sessions</button>
   </span>
 </header>
+<nav class="tabs" id="tabs" aria-label="dashboard views">
+  <a class="tab" href="#" data-tab="session">session</a>
+  <a class="tab" href="#" data-tab="overview">across sessions</a>
+  <a class="tab" href="#" data-tab="metrics">metrics</a>
+</nav>
 <div id="app">
   <div id="sidebar"><div class="empty">loading…</div></div>
   <div id="main"><div class="empty">select a session</div></div>
@@ -202,7 +345,7 @@ export const UI_HTML = `<!doctype html>
 <script>
 (function () {
   "use strict";
-  var TT = window.TT || { session: "/session/", project: "/project/", overview: "/overview" };
+  var TT = window.TT || { session: "/session/", project: "/project/", overview: "/overview", metrics: "/metrics" };
   // The issue-explainer copy, embedded as JSON because the page is one
   // template string with an inline script and cannot import a module. The
   // source of truth is docs/issue-explainer-copy.md; the test asserts that
@@ -210,20 +353,29 @@ export const UI_HTML = `<!doctype html>
   var ISSUES = ${JSON.stringify(ISSUE_COPY)};
   // Every key the page wires to a label. The three smell kinds are the
   // smell titles and the heatmap dots; the rest are named outright. The
-  // proposed-metrics keys (rule_marker, cohort, first_observed) describe a
-  // dashboard that does not exist yet, so they are not on this page.
+  // metrics keys (rule_marker, cohort, first_observed) belong to the metrics
+  // view: the marker control, the before/after card and the x-axis label.
   var ISSUE_KEYS = ["context_bomb", "thrash_loop", "cache_cliff", "tool_context_delta",
     "polluter", "wasted_burn", "aux_compaction", "subagent", "trap_cluster",
-    "routing_price_note", "routing_context_note", "smell_heatmap", "context_blame",
-    "nudge", "mutation", "git_roi", "compaction", "session_state", "empty_state"];
+    "routing_price_note", "routing_context_note", "routing_attribution",
+    "per_turn_attribution", "smell_heatmap", "context_blame",
+    "nudge", "mutation", "git_roi", "compaction", "session_state", "empty_state",
+    "rule_marker", "cohort", "first_observed"];
   var state = { sessions: [], projects: [], selected: null, lastSession: null, data: null,
-    timer: null, auto: false, view: "session", overview: null, project: null };
+    timer: null, auto: false, view: "session", overview: null, project: null,
+    metrics: null, metricsDirectory: null, metricsMarkerId: null };
   // How many tool calls one step draws before the rest are counted. A thrash
   // loop can issue hundreds of calls in one step: the tail is reported as
   // "+N more", never dropped without a count.
   var TOOLS_PER_STEP = 20;
   // How long the pointer has to rest on a label before the tip appears.
   var TIP_DELAY_MS = 220;
+  // The width of a metrics chart's drawing area, in SVG user units. The SVG
+  // scales to its box, so this is a drawing coordinate, not a pixel width.
+  var CHART_W = 520, CHART_H = 160;
+  // The margin inside a chart: room for the y-axis label on the left, the
+  // first/last date under the axis, and the axis caption below the SVG.
+  var CHART_PAD_L = 46, CHART_PAD_R = 10, CHART_PAD_T = 10, CHART_PAD_B = 30;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
@@ -428,6 +580,7 @@ export const UI_HTML = `<!doctype html>
   function routeFromLocation() {
     var p = location.pathname;
     if (p === TT.overview) return { kind: "overview" };
+    if (p === TT.metrics) return { kind: "metrics" };
     if (p.indexOf(TT.session) === 0) return { kind: "session", id: decode(p.slice(TT.session.length)) };
     if (p.indexOf(TT.project) === 0) return { kind: "project", key: decode(p.slice(TT.project.length)) };
     return { kind: "root" };
@@ -443,9 +596,19 @@ export const UI_HTML = `<!doctype html>
     } catch (err) { /* no history: the URL still works on reload */ }
   }
 
+  /** Mark the tab strip: the current view's tab is the active one. */
+  function markTab(view) {
+    var tabs = $("tabs");
+    if (!tabs) return;
+    Array.prototype.forEach.call(tabs.querySelectorAll(".tab"), function (el) {
+      el.classList.toggle("active", el.getAttribute("data-tab") === view);
+    });
+  }
+
   function applyRoute(route, opts) {
     opts = opts || {};
     if (route.kind === "overview") { showOverview(opts); return; }
+    if (route.kind === "metrics") { showMetrics(opts); return; }
     if (route.kind === "project") { showProject(route.key, opts); return; }
     if (route.kind === "session") { select(route.id, opts); return; }
     // The root shows the newest session and rewrites the path to it, so the
@@ -522,6 +685,7 @@ export const UI_HTML = `<!doctype html>
     state.selected = id;
     state.lastSession = id;
     $("viewbtn").textContent = "across sessions";
+    markTab("session");
     renderSidebar();
     $("main").innerHTML = '<div class="empty">loading…</div>';
     api("/api/sessions/" + encodeURIComponent(id)).then(function (d) {
@@ -540,6 +704,7 @@ export const UI_HTML = `<!doctype html>
     state.selected = null;
     state.project = null;
     $("viewbtn").textContent = "back to session";
+    markTab("overview");
     renderSidebar();
     loadOverview();
     if (opts.history !== false) navigate(TT.overview, opts.replace === true);
@@ -556,6 +721,7 @@ export const UI_HTML = `<!doctype html>
       state.selected = null;
       state.project = found;
       $("viewbtn").textContent = "across sessions";
+      markTab("session");
       renderSidebar();
       if (found) renderProject(found);
       else $("main").innerHTML = '<div class="empty">unknown project</div>';
@@ -784,9 +950,682 @@ export const UI_HTML = `<!doctype html>
     });
   }
 
+  // -- the metrics view -----------------------------------------------------
+  // The session series of one project directory: one dot per session, ordered
+  // and labelled by "first observed activity", with the rule markers the user
+  // declared over it.
+  //
+  // The rules this view must not break (docs/proposal-metrics-over-time.md,
+  // section "UI" and the "First user-visible slice risk" note):
+  //   - no trend arrow, no percentage-change badge, no causal claim
+  //   - one dot per session, raw: a short series must not look like a trend
+  //   - a start-time anomaly is a muted warning, and it is left out of the
+  //     marker cohorts
+  //   - a session with no turns stays visible, but its token measures are
+  //     unavailable, not zero
+  //   - a session whose activity crosses the marker is a muted point, and it
+  //     belongs to neither cohort
+  //   - the x-axis reads "first observed activity", never "session start"
+  //   - daily and weekly granularity are not accepted: the API answers 400
+
+  /** A short date for a timestamp: "Dec 6" or "Dec 6 14:03". */
+  function stamp(ts) {
+    if (!ts) return "—";
+    var d = new Date(ts);
+    var day = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    var time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+    return day + " " + time;
+  }
+
+  /** The date a session was first observed, without the time of day. */
+  function dayStamp(ts) {
+    if (!ts) return "—";
+    return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  }
+
+  /**
+   * The measure of one session for one chart, or null when the measure is
+   * unavailable. A null is drawn as a missing point, never as a zero: a
+   * session with no turns used no tokens, it has no token denominator.
+   */
+  function chartValue(point, kind) {
+    var m = point.metrics;
+    if (!m) return null;
+    if (kind === "cost") return m.totalCost;
+    if (kind === "tokens") {
+      var t = m.tokens || {};
+      // The complete total needs every turn's cache-write value. When one is
+      // missing the chart falls back to the column-backed subtotal.
+      return t.totalTurnTokens != null ? t.totalTurnTokens : t.columnBackedTurnTokens;
+    }
+    if (kind === "ratio") return m.cachedInputRatio;
+    if (kind === "bombs") return m.smells ? m.smells.contextBombs : null;
+    if (kind === "thrash") return m.smells ? m.smells.thrashLoops : null;
+    if (kind === "cliffs") return m.smells ? m.smells.cacheCliffs : null;
+    return null;
+  }
+
+  /** Is the measure of this chart unavailable for this point? */
+  function chartUnavailable(point, kind) {
+    if (kind === "tokens") {
+      var t = point.metrics && point.metrics.tokens;
+      // No turns: no denominator at all.
+      if (!t || t.columnBackedTurnTokens == null) return true;
+      // A turn's cache-write value is missing: the complete total is
+      // unavailable, so the chart shows the column-backed subtotal.
+      return false;
+    }
+    if (kind === "ratio") {
+      return point.metrics == null || point.metrics.cachedInputRatio == null;
+    }
+    return false;
+  }
+
+  /**
+   * One inline SVG chart: a dot per session.
+   *
+   * The x-axis is "first observed activity". The y-axis is the measure. There
+   * is no line between the points and no arrow: the dots are the data, and a
+   * connected line would draw a trend the sample cannot support.
+   */
+  function chartSvg(points, kind, opts) {
+    opts = opts || {};
+    var markerAt = opts.markerAt != null ? opts.markerAt : null;
+    var innerW = CHART_W - CHART_PAD_L - CHART_PAD_R;
+    var innerH = CHART_H - CHART_PAD_T - CHART_PAD_B;
+
+    // The scale is over the sessions that have a value. A point without one
+    // (no turns, no denominator) is drawn on the baseline as "unavailable",
+    // not at zero.
+    var values = [];
+    points.forEach(function (p) {
+      var v = chartValue(p, kind);
+      if (v != null && isFinite(v)) values.push(v);
+    });
+    var dataMax = values.length ? Math.max.apply(null, values) : 1;
+    var dataMin = values.length ? Math.min.apply(null, values) : 0;
+    // A measure whose values all sit in a narrow band gets a scale of that
+    // band, so the dots do not collapse onto one line. Both ends of the
+    // scale are labelled with the real numbers, so the reader sees how
+    // narrow the band is. The band has to sit above zero: a scale that
+    // started below zero would put a zero value off the chart.
+    var band = dataMax > 0 ? (dataMax - dataMin) / dataMax : 1;
+    var zoom = values.length > 1 && band < 0.25 && dataMin > 0;
+    var max = dataMax;
+    var min = zoom ? Math.max(0, dataMin - (dataMax - dataMin) * 0.15) : 0;
+    if (max === min) { max = min + 1; }
+
+    var first = points.length ? points[0].firstObservedAt : 0;
+    var last = points.length ? points[points.length - 1].firstObservedAt : 0;
+    // The x-axis is the ORDER of first observed activity, not a continuous
+    // time scale. The stored history is a handful of sessions over a day or
+    // two, so a time-proportional axis would stack every dot on the same
+    // pixel and hide the sessions it is supposed to show. Each session gets
+    // its own slot, and the dates under the axis say when they were first
+    // observed.
+    var step = points.length > 1 ? innerW / (points.length - 1) : 0;
+    function xOfIndex(i) {
+      if (points.length <= 1) return CHART_PAD_L + innerW / 2;
+      return CHART_PAD_L + step * i;
+    }
+    /** Where a timestamp falls on the ordered axis. */
+    function xOf(ts) {
+      if (points.length <= 1) return CHART_PAD_L + innerW / 2;
+      // The marker sits between the sessions before it and after it.
+      for (var i = 0; i < points.length; i++) {
+        var p = points[i];
+        if (!p) continue;
+        if (ts < p.firstObservedAt) {
+          var before = i === 0 ? CHART_PAD_L - step / 2 : CHART_PAD_L + step * (i - 1);
+          var here = CHART_PAD_L + step * i;
+          return (before + here) / 2;
+        }
+      }
+      return CHART_PAD_L + innerW;
+    }
+    function yOf(v) {
+      return CHART_PAD_T + innerH - (innerH * (v - min)) / (max - min);
+    }
+
+    var svg = '<svg viewBox="0 0 ' + CHART_W + " " + CHART_H + '" role="img" aria-label="' +
+      esc(opts.ariaLabel || opts.title || "chart") + '">';
+
+    // The grid and the two axis labels: the maximum and the minimum of the
+    // measure, so the scale is readable without hovering.
+    svg += '<line class="grid" x1="' + CHART_PAD_L + '" y1="' + CHART_PAD_T + '" x2="' + CHART_PAD_L +
+      '" y2="' + (CHART_PAD_T + innerH) + '"></line>';
+    svg += '<line class="grid" x1="' + CHART_PAD_L + '" y1="' + (CHART_PAD_T + innerH) + '" x2="' +
+      (CHART_PAD_L + innerW) + '" y2="' + (CHART_PAD_T + innerH) + '"></line>';
+    svg += '<text class="axis" x="' + (CHART_PAD_L - 6) + '" y="' + (CHART_PAD_T + 4) +
+      '" text-anchor="end">' + esc(opts.formatMax != null ? opts.formatMax(max) : fmt(max)) + '</text>';
+    svg += '<text class="axis" x="' + (CHART_PAD_L - 6) + '" y="' + (CHART_PAD_T + innerH) +
+      '" text-anchor="end">' + esc(opts.formatMax != null ? opts.formatMax(min) : fmt(min)) + '</text>';
+    // A zoomed scale says so: the reader must not mistake a narrow band for
+    // the whole range. It sits under the top scale label, so the two do not
+    // collide.
+    if (zoom) {
+      svg += '<text class="axis" x="' + (CHART_PAD_L + innerW - 2) + '" y="' + (CHART_PAD_T + 18) +
+        '" text-anchor="end">scale zoomed</text>';
+    }
+
+    // The date of the first and the last session, under their own slots.
+    // The axis caption itself ("first observed activity") is HTML below the
+    // SVG: an explainer is a <button>, and a button cannot live inside an
+    // SVG <text> — the browser drops it and the label disappears.
+    if (points.length) {
+      svg += '<text class="axis" x="' + CHART_PAD_L + '" y="' + (CHART_H - 6) + '" text-anchor="start">' +
+        esc(dayStamp(first)) + '</text>';
+      svg += '<text class="axis" x="' + (CHART_PAD_L + innerW) + '" y="' + (CHART_H - 6) +
+        '" text-anchor="end">' + esc(dayStamp(last)) + '</text>';
+    }
+
+    // The marker line: the user's declared boundary, drawn where it falls.
+    if (markerAt != null && points.length) {
+      var mx = xOf(markerAt);
+      if (mx >= CHART_PAD_L - 1 && mx <= CHART_PAD_L + innerW + 1) {
+        svg += '<line class="marker" x1="' + mx + '" y1="' + (CHART_PAD_T - 2) + '" x2="' + mx +
+          '" y2="' + (CHART_PAD_T + innerH) + '"></line>';
+        // The label sits at the foot of the line, so it cannot collide with
+        // the scale's top label.
+        svg += '<text class="marker-label" x="' + mx + '" y="' + (CHART_PAD_T + innerH - 4) +
+          '" text-anchor="middle">marker</text>';
+      }
+    }
+
+    // The dots. Each session gets its own slot on the ordered axis.
+    points.forEach(function (p, i) {
+      var v = chartValue(p, kind);
+      var x = xOfIndex(i);
+      var cls = "pt";
+      if (opts.muted && opts.muted(p)) cls += " muted";
+      else if (p.startTimeAnomaly) cls += " warn";
+      var title = p.sessionID + "\\n" + stamp(p.firstObservedAt) +
+        "\\n" + (v == null ? "unavailable" : (opts.formatValue ? opts.formatValue(v) : String(v)));
+      if (v == null) {
+        // No value: an open ring on the baseline. It says "not measured",
+        // which a filled dot at zero would not.
+        svg += '<circle class="' + cls + '" cx="' + x + '" cy="' + (CHART_PAD_T + innerH) +
+          '" r="3" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.55"><title>' +
+          esc(title) + '</title></circle>';
+        return;
+      }
+      svg += '<circle class="' + cls + '" cx="' + x + '" cy="' + yOf(v) + '" r="4"><title>' +
+        esc(title) + '</title></circle>';
+    });
+
+    svg += "</svg>";
+    return svg;
+  }
+
+  /** The charts the metrics view ships, in the order the proposal lists them. */
+  var METRIC_CHARTS = [
+    { kind: "cost", title: "Total cost per session", sub: "turn + compaction + auxiliary cost" },
+    { kind: "tokens", title: "Turn tokens per session", sub: "input + cached + output + reasoning" },
+    { kind: "ratio", title: "Cached-input ratio", sub: "cached / (input + cached)" },
+    { kind: "bombs", title: "Context bombs per session", sub: "large tool outputs" },
+    { kind: "thrash", title: "Thrash loops per session", sub: "repeated or failed shell calls" },
+    { kind: "cliffs", title: "Cache cliffs per session", sub: "sharp drops in cached input" }
+  ];
+
+  /** The number a chart's value is drawn with. */
+  function chartFormat(kind) {
+    if (kind === "cost") return function (v) { return fmt$(v); };
+    if (kind === "ratio") return function (v) { return (v * 100).toFixed(1) + "%"; };
+    if (kind === "tokens") return function (v) { return fmt(v) + " tok"; };
+    return function (v) { return String(v); };
+  }
+
+  /**
+   * Which sessions belong to the marker cohorts, and which are muted.
+   *
+   * A session is excluded from both cohorts when its activity crosses the
+   * marker, or when its first turn predates the stored observation time. The
+   * server computes the same cohorts for the comparison card; this mirrors
+   * that rule so the chart's colours and the card's counts agree.
+   */
+  function cohortOf(point, markerAt) {
+    if (markerAt == null) return null;
+    if (point.startTimeAnomaly) return "excluded";
+    if (point.firstObservedAt < markerAt) {
+      if (point.lastActivityAt >= markerAt) return "excluded";
+      return "before";
+    }
+    if (point.lastActivityAt >= markerAt) {
+      // The activity crosses the marker when the session started before it
+      // and ended after it. A session that started after the marker cannot
+      // cross it backwards.
+      return "after";
+    }
+    return "after";
+  }
+
+  /** The metrics view: load the series of the selected directory and draw it. */
+  function showMetrics(opts) {
+    opts = opts || {};
+    state.view = "metrics";
+    state.selected = null;
+    state.project = null;
+    $("viewbtn").textContent = "back to session";
+    markTab("metrics");
+    renderSidebar();
+    loadMetrics();
+    if (opts.history !== false) navigate(TT.metrics, opts.replace === true);
+  }
+
+  /** The directories the metrics view can show, from the project list. */
+  function metricsDirectories() {
+    var dirs = [];
+    state.projects.forEach(function (p) {
+      if (p && p.directory && dirs.indexOf(p.directory) === -1) dirs.push(p.directory);
+    });
+    // A session's directory is the raw sessions.directory the API wants.
+    // The project list carries it; a session without one has no directory.
+    state.sessions.forEach(function (s) {
+      if (s && s.directory && dirs.indexOf(s.directory) === -1) dirs.push(s.directory);
+    });
+    return dirs;
+  }
+
+  function loadMetrics() {
+    $("main").innerHTML = '<div class="empty">loading metrics…</div>';
+    var dirs = metricsDirectories();
+    var directory = state.metricsDirectory;
+    if (directory && dirs.indexOf(directory) === -1) directory = null;
+    if (!directory && dirs.length) directory = dirs[0];
+    state.metricsDirectory = directory;
+
+    // The project list is needed for the directory picker. It is fetched
+    // once and the series is fetched after, so the picker lists every
+    // directory the API would accept.
+    var projectsReady = state.projects.length
+      ? Promise.resolve(state.projects)
+      : api("/api/projects").then(function (d) {
+        state.projects = (d && d.projects) || [];
+        return state.projects;
+      }).catch(function () { state.projects = []; return state.projects; });
+
+    projectsReady.then(function () {
+      if (!state.metricsDirectory) {
+        $("main").innerHTML = '<div class="empty">no project directory with recorded sessions yet</div>';
+        return;
+      }
+      var url = "/api/metrics?directory=" + encodeURIComponent(state.metricsDirectory);
+      if (state.metricsMarkerId) url += "&markerId=" + encodeURIComponent(state.metricsMarkerId);
+      return api(url).then(function (d) {
+        if (d && d.error) {
+          $("main").innerHTML = '<div class="empty">' + esc(d.error) + '</div>';
+          return;
+        }
+        state.metrics = d;
+        renderMetrics();
+      });
+    }).catch(function (err) {
+      $("main").innerHTML = '<div class="empty">could not load metrics: ' +
+        esc(err && err.message ? err.message : String(err)) + '</div>';
+    });
+  }
+
+  /**
+   * A mean of a count, printed with two decimals.
+   *
+   * The mean of small whole numbers is a fraction, and the raw float reads
+   * as noise: 4.461538461538462 says less than 4.46.
+   */
+  function meanBombs(value) {
+    return String(Math.round(value * 100) / 100);
+  }
+
+  /** The before/after card for the selected marker. */
+  function renderComparison(c, marker) {
+    if (!c) {
+      return '<div class="mcard"><div class="ch">' +
+        expl("cohort", "Before / after") + '</div>' +
+        '<div class="cs2">Pick a rule marker below to compare the sessions on either side of it.</div></div>';
+    }
+    var html = '<div class="mcard">' +
+      '<div class="ch">' + expl("cohort", "Before / after") + ' — ' +
+      esc(marker ? marker.ruleLabel : c.markerID) + '</div>' +
+      '<div class="cs2"><span class="mstamp">descriptive only</span> A difference between the two ' +
+      'means is a description of these sessions, not evidence that the rule caused it.</div>';
+
+    function cohort(name, co) {
+      if (!co) {
+        return '<div class="mcohort"><div class="cn">' + name + '</div>' +
+          '<div class="cc">no sessions</div></div>';
+      }
+      var cost = co.meanTotalCost || { value: null, sessions: 0 };
+      var bombs = co.meanContextBombs || { value: null, sessions: 0 };
+      return '<div class="mcohort"><div class="cn">' + name + '</div>' +
+        '<div class="cc">' + co.sessions + ' session' + (co.sessions === 1 ? "" : "s") + '</div>' +
+        '<table><tr><td class="k">mean total cost</td><td class="v">' +
+        (cost.value == null ? "—" : fmt$(cost.value)) +
+        (cost.sessions ? ' <span class="sub">(' + cost.sessions + ')</span>' : "") + '</td></tr>' +
+        '<tr><td class="k">mean context bombs</td><td class="v">' +
+        (bombs.value == null ? "—" : meanBombs(bombs.value)) +
+        (bombs.sessions ? ' <span class="sub">(' + bombs.sessions + ')</span>' : "") + '</td></tr>' +
+        (co.excludedCostSessions
+          ? '<tr><td class="k">excluded (cost unresolved)</td><td class="v">' + co.excludedCostSessions + '</td></tr>'
+          : "") +
+        '</table></div>';
+    }
+
+    html += '<div class="mcohorts">' + cohort("before", c.before) + cohort("after", c.after) + '</div>';
+
+    var d = c.deltaAfterMinusBefore || {};
+    html += '<div class="mdelta"><div class="cs2">after minus before</div><div class="dr">' +
+      '<span><span class="k">total cost</span><span class="v">' +
+      (d.totalCost == null ? "—" : fmt$(d.totalCost)) + '</span></span>' +
+      '<span><span class="k">context bombs</span><span class="v">' +
+      (d.contextBombs == null ? "—" : meanBombs(d.contextBombs)) + '</span></span>' +
+      '</div>';
+    if (c.excludedMixedSessions) {
+      html += '<div class="cs2" style="margin-top:6px">' + c.excludedMixedSessions +
+        ' session' + (c.excludedMixedSessions === 1 ? "" : "s") +
+        ' excluded: the activity crosses the marker.</div>';
+    }
+    if (c.excludedStartTimeAnomalies) {
+      // This count covers the sessions inside this marker's own windows,
+      // which is the same set the cohorts above were drawn from.
+      html += '<div class="cs2">' + c.excludedStartTimeAnomalies +
+        ' session' + (c.excludedStartTimeAnomalies === 1 ? "" : "s") +
+        ' excluded: the first turn predates the first observation.</div>';
+    }
+    html += '</div></div>';
+    return html;
+  }
+
+  /**
+   * The per-turn spend series of the whole project.
+   *
+   * Each point's metrics.spendByPair lists the agent/provider/model pairs
+   * that session's turns ran on, with each pair's share of that session's
+   * turn cost. This sums the pairs across the project's sessions, so the
+   * total is the project's turn cost and each row's share is of that total.
+   *
+   * This is a different attribution from the across-sessions routing table,
+   * which bills a whole session to the pair of its latest turn. The labels
+   * say which is which.
+   */
+  function renderPerTurnSpend(points) {
+    var groups = {};
+    var order = [];
+    points.forEach(function (p) {
+      var pairs = (p.metrics && p.metrics.spendByPair) || [];
+      pairs.forEach(function (pair) {
+        var key = pair.agent + "|" + pair.providerID + "|" + pair.modelID;
+        var g = groups[key];
+        if (!g) {
+          g = { agent: pair.agent, providerID: pair.providerID, modelID: pair.modelID,
+            turnCost: 0, sessions: 0, sessionIDs: {} };
+          groups[key] = g;
+          order.push(g);
+        }
+        g.turnCost += pair.turnCost || 0;
+        g.sessionIDs[p.sessionID] = true;
+      });
+    });
+    order.forEach(function (g) { g.sessions = Object.keys(g.sessionIDs).length; });
+    var total = order.reduce(function (sum, g) { return sum + g.turnCost; }, 0);
+    order.sort(function (a, b) { return b.turnCost - a.turnCost; });
+    if (!order.length) return "";
+
+    var html = '<h2>' + expl("per_turn_attribution", "Per-turn spend by pair") + '</h2>';
+    html += '<div class="sub">Each turn’s own cost, billed to the agent, provider and model it ' +
+      'ran on. A session that switched models appears on more than one row. The across-sessions ' +
+      'routing table bills a whole session to its latest turn’s pair instead.</div>';
+    html += '<div class="tablewrap"><table class="gridt"><tr><th>agent</th><th>model</th>' +
+      '<th>sessions</th><th>turn cost</th><th>share</th></tr>' +
+      order.map(function (g) {
+        return '<tr><td class="soft">' + esc(g.agent) + '</td><td>' + esc(g.modelID) + '</td>' +
+          '<td>' + g.sessions + '</td><td>' + fmt$(g.turnCost) + '</td>' +
+          '<td>' + (total > 0 ? (100 * g.turnCost / total).toFixed(1) + "%" : "—") + '</td></tr>';
+      }).join("") + "</table></div>";
+    return html;
+  }
+
+  /** The raw points under the charts: what the dots are, in numbers. */
+  function renderPointsTable(points, markerAt) {
+    if (!points.length) return "";
+    var html = '<h2>Session points</h2><div class="tablewrap"><table class="mpt">' +
+      '<tr><th>session</th><th>first observed</th><th>cost</th><th>turn tokens</th>' +
+      '<th>cached</th><th>bombs</th><th>turns</th><th>state</th></tr>';
+    points.forEach(function (p) {
+      var m = p.metrics || {};
+      var t = m.tokens || {};
+      var tokens = t.totalTurnTokens != null
+        ? fmt(t.totalTurnTokens)
+        : (t.columnBackedTurnTokens != null
+          ? fmt(t.columnBackedTurnTokens) + " +" + t.cacheWriteMissingTurns + " missing"
+          : "—");
+      var state = "";
+      var cls = "";
+      if (!p.complete) { state = "incomplete"; cls = "excluded"; }
+      else if (p.startTimeAnomaly) { state = "start-time anomaly"; cls = "excluded"; }
+      else if (markerAt != null) {
+        var co = cohortOf(p, markerAt);
+        if (co === "excluded") { state = "crosses the marker"; cls = "excluded"; }
+        else state = co;
+      }
+      html += '<tr class="' + cls + '"><td class="left">' + esc(p.sessionID.slice(0, 18)) + '</td>' +
+        '<td>' + esc(stamp(p.firstObservedAt)) + '</td>' +
+        '<td>' + esc(fmt$(m.totalCost || 0)) + '</td>' +
+        '<td>' + esc(tokens) + '</td>' +
+        '<td>' + esc(m.cachedInputRatio == null ? "—" : (m.cachedInputRatio * 100).toFixed(1) + "%") + '</td>' +
+        '<td>' + esc(m.smells ? m.smells.contextBombs : 0) + '</td>' +
+        '<td>' + esc(p.turnCount) + '</td>' +
+        '<td>' + esc(state || "—") + '</td></tr>';
+    });
+    html += "</table></div>";
+    return html;
+  }
+
+  function renderMetrics() {
+    var d = state.metrics;
+    if (!d) return;
+    var dirs = metricsDirectories();
+    var points = (d.series || []).slice().sort(function (a, b) {
+      return a.firstObservedAt - b.firstObservedAt;
+    });
+    var markers = d.markers || [];
+    var marker = null;
+    markers.forEach(function (m) { if (m.markerID === state.metricsMarkerId) marker = m; });
+    var markerAt = marker ? marker.markedAt : null;
+
+    var html = '<h2 style="margin-top:4px">Metrics over time</h2>';
+
+    // The toolbar: the directory, the marker and the control that records one.
+    // The record button carries the rule_marker explainer on its own label:
+    // the explainer is a <button>, and the browser renders only the inner
+    // one of two nested buttons.
+    html += '<div class="mtools">' +
+      '<label for="mdir">project</label>' +
+      '<select id="mdir">' + dirs.map(function (dir) {
+        return '<option value="' + esc(dir) + '"' + (dir === state.metricsDirectory ? " selected" : "") +
+          '>' + esc(dir) + '</option>';
+      }).join("") + '</select>' +
+      '<label for="mmarker">marker</label>' +
+      '<select id="mmarker"><option value="">none</option>' + markers.map(function (m) {
+        return '<option value="' + esc(m.markerID) + '"' +
+          (m.markerID === state.metricsMarkerId ? " selected" : "") + '>' +
+          esc(m.ruleLabel) + ' · ' + esc(stamp(m.markedAt)) + '</option>';
+      }).join("") + '</select>' +
+      '<input type="text" id="mlabel" placeholder="rule label, e.g. smaller file excerpts">' +
+      '<button type="button" class="expl ghost" id="madd" data-issue="rule_marker" ' +
+      'data-label="record marker" aria-haspopup="dialog" aria-describedby="issue-desc-rule_marker">' +
+      'record marker</button>' +
+      '</div>';
+
+    // What a marker is, in plain words: the user's declaration, not a proof.
+    html += '<p class="mnote">A ' + expl("rule_marker", "rule marker") + ' records the time you say ' +
+      'project guidance took effect. It is your declaration: it does not check the file and it does ' +
+      'not prove any session loaded the rule.</p>';
+
+    // The scope line: how much history there is and what was left out. A
+    // short series announces its own length.
+    html += '<div class="mscope">' +
+      '<span><b>' + d.pointCount + '</b> session point' + (d.pointCount === 1 ? "" : "s") + '</span>' +
+      '<span><b>' + d.sessionCount + '</b> complete</span>' +
+      '<span>history from <b>' + esc(stamp(d.historyStart)) + '</b></span>' +
+      '<span>through <b>' + esc(stamp(d.through)) + '</b></span>' +
+      (d.excludedIncompleteSessions
+        ? '<span><b>' + d.excludedIncompleteSessions + '</b> incomplete, left out of the cohorts</span>' : "") +
+      // The series-level anomaly count covers every anomalous complete
+      // session in the directory, not just the selected marker's windows.
+      (d.excludedStartTimeAnomalies
+        ? '<span><b>' + d.excludedStartTimeAnomalies + '</b> start-time anomal' +
+          (d.excludedStartTimeAnomalies === 1 ? "y" : "ies") +
+          ' in this project, left out of every cohort</span>' : "") +
+      '<span>granularity <b>session</b></span>' +
+      '<span>dots are ordered by first observed activity, one per session</span>' +
+      '</div>';
+
+    if (!points.length) {
+      html += '<div class="empty">no sessions recorded for this project yet</div>';
+      $("main").innerHTML = html;
+      wireMetrics();
+      return;
+    }
+
+    // The charts.
+    html += '<div class="mcharts">';
+    METRIC_CHARTS.forEach(function (ch) {
+      var fmtValue = chartFormat(ch.kind);
+      var muted = markerAt != null ? function (p) {
+        var co = cohortOf(p, markerAt);
+        return co === "excluded";
+      } : null;
+      var note = "";
+      if (ch.kind === "tokens") {
+        var missing = points.filter(function (p) {
+          var t = p.metrics && p.metrics.tokens;
+          return t && t.totalTurnTokens == null && t.columnBackedTurnTokens != null;
+        }).length;
+        if (missing) {
+          note = missing + " session" + (missing === 1 ? " shows" : "s show") +
+            " the column-backed subtotal: a turn's cache-write value is missing.";
+        }
+      }
+      html += '<div class="mchart"><div class="ct">' + esc(ch.title) + '</div>' +
+        '<div class="cs">' + esc(ch.sub) + (note ? " — " + esc(note) : "") + '</div>' +
+        chartSvg(points, ch.kind, {
+          markerAt: markerAt,
+          muted: muted,
+          title: ch.title,
+          ariaLabel: ch.title + " per session",
+          formatValue: fmtValue,
+          formatMax: fmtValue
+        }) +
+        // The axis caption, in HTML: the explainer is a <button>, and a
+        // button cannot live inside an SVG <text>.
+        '<div class="maxis">' + expl("first_observed", "first observed activity", "first observed activity") +
+        '</div></div>';
+    });
+    html += '</div>';
+
+    // The legend: which dot is which.
+    html += '<div class="mlegend">' +
+      '<span class="k"><span class="sw session"></span>complete session</span>' +
+      (markerAt != null ? '<span class="k"><span class="sw muted"></span>excluded from both cohorts</span>' : "") +
+      '<span class="k"><span class="sw warn"></span>start-time anomaly</span>' +
+      '<span class="k">an open ring means the measure is unavailable, not zero</span>' +
+      '</div>';
+
+    // The per-turn spend series: every turn's own cost, billed to the pair
+    // it ran on. The across-sessions page shows the same series next to its
+    // routing table, where the whole-session attribution is the other half
+    // of the comparison.
+    html += renderPerTurnSpend(points);
+
+    // The before/after card.
+    html += renderComparison(d.comparison, marker);
+
+    // The markers of this directory.
+    html += '<div class="mmarkers"><h2>Rule markers</h2>';
+    if (!markers.length) {
+      html += '<div class="sub">none recorded for this project yet</div>';
+    } else {
+      html += '<div class="tablewrap"><table class="gridt"><tr><th>label</th><th>recorded at</th><th>select</th></tr>' +
+        markers.map(function (m) {
+          return '<tr><td class="wrap">' + esc(m.ruleLabel) + '</td>' +
+            '<td class="soft">' + esc(stamp(m.markedAt)) + '</td>' +
+            '<td><button class="ghost" data-marker="' + esc(m.markerID) + '">' +
+            (m.markerID === state.metricsMarkerId ? "selected" : "compare") + '</button></td></tr>';
+        }).join("") + "</table></div>";
+    }
+    html += '</div>';
+
+    // The raw points.
+    html += '<div class="mpoints">' + renderPointsTable(points, markerAt) + '</div>';
+
+    $("main").innerHTML = html;
+    wireMetrics();
+  }
+
+  /** The metrics view's own controls: the directory, the marker, the marker form. */
+  function wireMetrics() {
+    var dir = $("mdir");
+    if (dir) {
+      dir.onchange = function () {
+        state.metricsDirectory = dir.value;
+        // The markers belong to the directory: the selected one does not
+        // carry over.
+        state.metricsMarkerId = null;
+        loadMetrics();
+      };
+    }
+    var markerSel = $("mmarker");
+    if (markerSel) {
+      markerSel.onchange = function () {
+        state.metricsMarkerId = markerSel.value || null;
+        loadMetrics();
+      };
+    }
+    Array.prototype.forEach.call($("main").querySelectorAll("[data-marker]"), function (btn) {
+      btn.onclick = function () {
+        var id = btn.getAttribute("data-marker");
+        state.metricsMarkerId = state.metricsMarkerId === id ? null : id;
+        loadMetrics();
+      };
+    });
+    var add = $("madd");
+    if (add) {
+      // The capture phase: the explainer's document-level click handler
+      // stops the propagation, so a bubble-phase handler on this button
+      // would never run. The button is both the control and the explainer,
+      // so it has to record the marker and open the explanation.
+      add.addEventListener("click", function () {
+        var input = $("mlabel");
+        var label = input && input.value ? input.value.trim() : "";
+        if (!label) {
+          toast("type what changed in the project guidance first");
+          if (input) input.focus();
+          return;
+        }
+        if (!state.metricsDirectory) { toast("no project directory selected"); return; }
+        toast("recording the marker…");
+        fetch("/api/metrics/markers", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ directory: state.metricsDirectory, ruleLabel: label })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (d && d.markerID) {
+            state.metricsMarkerId = d.markerID;
+            toast("marker recorded — it is your declaration, not a verified change");
+            loadMetrics();
+          } else {
+            toast("failed: " + ((d && d.error) || "unknown"));
+          }
+        }).catch(function (err) {
+          toast("failed: " + (err && err.message ? err.message : String(err)));
+        });
+      }, true);
+    }
+  }
+
   /** Re-render whatever the path points at, without touching the history. */
   function refreshCurrent() {
     if (state.view === "overview") { loadOverview(); return; }
+    if (state.view === "metrics") { loadMetrics(); return; }
     if (state.view === "project") {
       if (state.project) renderProject(state.project);
       renderSidebar();
@@ -801,11 +1640,12 @@ export const UI_HTML = `<!doctype html>
     });
   };
   $("viewbtn").onclick = function () {
-    if (state.view === "overview") {
+    if (state.view === "overview" || state.view === "metrics") {
       var id = state.lastSession || (state.sessions[0] && state.sessions[0].sessionID);
       if (id) { select(id); return; }
       state.view = "session";
       $("viewbtn").textContent = "across sessions";
+      markTab("session");
       renderSidebar();
       $("main").innerHTML = '<div class="empty">select a session</div>';
       navigate("/");
@@ -814,6 +1654,24 @@ export const UI_HTML = `<!doctype html>
     state.lastSession = state.selected || state.lastSession;
     showOverview({});
   };
+  // The tab strip: the three views, each reachable by clicking as well as
+  // by URL. The metrics tab is the one the metrics view lives behind.
+  Array.prototype.forEach.call($("tabs").querySelectorAll(".tab"), function (el) {
+    el.onclick = function (event) {
+      event.preventDefault();
+      var tab = el.getAttribute("data-tab");
+      if (tab === "metrics") { showMetrics({}); return; }
+      if (tab === "overview") { showOverview({}); return; }
+      var id = state.lastSession || (state.sessions[0] && state.sessions[0].sessionID);
+      if (id) select(id);
+      else {
+        state.view = "session";
+        markTab("session");
+        renderSidebar();
+        $("main").innerHTML = '<div class="empty">select a session</div>';
+      }
+    };
+  });
   $("autoref").onclick = function () {
     state.auto = !state.auto;
     $("autoref").textContent = "auto 5s: " + (state.auto ? "on" : "off");
@@ -863,7 +1721,17 @@ export const UI_HTML = `<!doctype html>
         }).join("") + "</table></div>";
     }
 
+    // The two attributions, side by side.
+    //
+    // The routing table bills a whole session to the pair of its latest
+    // turn. The per-turn series bills every turn to the pair it ran on, so
+    // a session that switched models lands on two rows. They are different
+    // measurements of the same spend, and the labels say which is which:
+    // "whole-session attribution" and "per-turn attribution".
     html += "<h2>Model Routing — observed spend per agent + model</h2>";
+    html += '<div class="routing">';
+    html += '<div class="rcol">';
+    html += '<div class="rhead">' + expl("routing_attribution", "whole-session attribution") + '</div>';
     if (!o.routing.length) html += '<div class="sub">' + expl("empty_state", "no data") + '</div>';
     else {
       html += '<div class="sub">Cost per step is context size × price per token. A note names which of the two is driving the spend. Rows are grouped by the session’s latest turn’s agent and model.</div>';
@@ -886,6 +1754,25 @@ export const UI_HTML = `<!doctype html>
             (notes ? '<tr class="' + cls + '"><td colspan="10" style="font-family:inherit">' + notes + '</td></tr>' : '');
         }).join("") + "</table></div>";
     }
+    html += '</div>';
+
+    // The per-turn series: the same spend, attributed per turn.
+    html += '<div class="rcol">';
+    html += '<div class="rhead">' + expl("per_turn_attribution", "per-turn attribution") + '</div>';
+    var perTurn = o.perTurnSpend || [];
+    if (!perTurn.length) {
+      html += '<div class="sub">' + expl("empty_state", "no per-turn spend recorded yet") + '</div>';
+    } else {
+      html += '<div class="sub">Each turn’s own cost is billed to the pair it ran on, so a session that switched models appears on more than one row. The routing table bills the whole session to its latest turn’s pair instead.</div>';
+      html += '<div class="tablewrap"><table class="gridt"><tr><th>agent</th><th>model</th><th>sessions</th><th>turns</th><th>turn cost</th><th>share</th></tr>' +
+        perTurn.map(function (p) {
+          return '<tr><td class="soft">' + esc(p.agent) + '</td><td>' + esc(p.modelID) + '</td>' +
+            '<td>' + p.sessions + '</td><td>' + p.turnCount + '</td><td>' + fmt$(p.turnCost) + '</td>' +
+            '<td>' + (p.share == null ? "—" : (p.share * 100).toFixed(1) + "%") + '</td></tr>';
+        }).join("") + "</table></div>";
+    }
+    html += '</div>';
+    html += '</div>';
 
     html += "<h2>" + expl("smell_heatmap", "Smell Heatmap — recent sessions") + "</h2>";
     html += '<div class="heat">' + o.sessions.slice(0, 24).map(function (s) {

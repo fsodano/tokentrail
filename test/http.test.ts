@@ -122,6 +122,25 @@ describe("the dashboard serves deep links", () => {
     const row = overview.sessions.find((s: any) => s.sessionID === "ses_1")
     expect(row.url).toBe(`http://localhost:${PORT}/session/ses_1`)
   })
+
+  test("the overview carries the per-turn spend series next to the routing table", async () => {
+    // Two attributions of the same spend: `routing` bills a whole session to
+    // the pair of its latest turn, `perTurnSpend` bills every turn to the
+    // pair it ran on. The new key is additive: nothing was removed or
+    // renamed.
+    const overview = await json("/api/overview")
+    expect(Array.isArray(overview.routing)).toBe(true)
+    expect(Array.isArray(overview.perTurnSpend)).toBe(true)
+    for (const row of overview.perTurnSpend as any[]) {
+      expect(typeof row.agent).toBe("string")
+      expect(typeof row.modelID).toBe("string")
+      expect(typeof row.turnCost).toBe("number")
+      expect(typeof row.turnCount).toBe("number")
+      expect(typeof row.sessions).toBe("number")
+      // the share is a fraction, or null when the total turn cost is zero
+      expect(row.share === null || (row.share >= 0 && row.share <= 1)).toBe(true)
+    }
+  })
 })
 
 describe("the metrics API over HTTP", () => {

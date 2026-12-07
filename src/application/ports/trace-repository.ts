@@ -44,6 +44,15 @@ export interface TraceRepository {
   listTrapSignatures(sessionID: string): Promise<TrapSignatureRow[]>
   /** The per-turn spend pairs of one session. */
   listSpendPairs(sessionID: string): Promise<SpendPairRow[]>
+  /**
+   * The per-turn spend pairs of many sessions at once.
+   *
+   * The overview page needs the per-turn series of every session it
+   * analyzed, and asking for one session at a time is a query per session.
+   * An empty list returns nothing: the `IN ()` clause would be a syntax
+   * error.
+   */
+  listSpendPairsForSessions(sessionIDs: string[]): Promise<SpendPairRow[]>
   /** The rule markers of one directory, oldest first. */
   listRuleMarkers(directory: string): Promise<RuleMarker[]>
   /** One rule marker by its id. */

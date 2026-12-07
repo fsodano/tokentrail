@@ -1,6 +1,6 @@
 # TokenTrail issue explainer copy
 
-These strings explain TokenTrail labels to the person reading the local OpenCode session or across-sessions dashboard. Each entry has a one-sentence hover tip and a short click explanation with the trigger, action, and limit; the copy map at the end is the transcription source. A step is one stored assistant model call; a compaction is when OpenCode rewrites session history, and a segment is a run of steps split at each compaction. Cached input is prompt tokens served from the provider's prompt cache; uncached input is prompt tokens not served from that cache, and together they are billed prompt tokens. Cache-write tokens are prompt tokens the provider stores in its cache; tool-output token sizes are estimates from saved text, not provider-reported counts; the metrics terms at the end are proposed, not built, and keys `rule_marker`, `cohort`, and `first_observed` map to their corresponding prose sections.
+These strings explain TokenTrail labels to the person reading the local OpenCode session or across-sessions dashboard. Each entry has a one-sentence hover tip and a short click explanation with the trigger, action, and limit; the copy map at the end is the transcription source. A step is one stored assistant model call; a compaction is when OpenCode rewrites session history, and a segment is a run of steps split at each compaction. Cached input is prompt tokens served from the provider's prompt cache; uncached input is prompt tokens not served from that cache, and together they are billed prompt tokens. Cache-write tokens are prompt tokens the provider stores in its cache; tool-output token sizes are estimates from saved text, not provider-reported counts; the metrics terms at the end belong to the metrics view, and keys `rule_marker`, `cohort`, and `first_observed` map to their corresponding prose sections.
 
 ## `context_bomb`
 
@@ -106,6 +106,26 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
 
 **Rule and source:** `routingTable()` in `src/domain/rules/routing.ts` groups by the latest turn's agent and model. It calculates `tokens = list.reduce((sum, s) => sum + s.input + s.cached, 0)` and `costPerMillionTokens = (cost / tokens) * 1e6`; `PRICE_NOTE_MULTIPLE = 3` compares this observed ratio with the same agent's cheapest positive-priced pairing, never a free or zero-cost pairing. `CONTEXT_NOTE_MULTIPLE = 2` compares billed prompt tokens per step with the same agent's median; `lowerMedianOf()` chooses the lower middle value when the row count is even. These are heuristics, not quality ratings or official model tiers. The current overview passes its most recent 60 sessions into `routingTable()`; `listSessions()` in `src/infrastructure/db/sqlite-trace-repository.ts` returns at most 500.
 
+### Whole-session attribution
+
+**Label:** `whole-session attribution` (the heading over the routing table)
+
+**Hover:** The routing table charges a whole session to the pair of its latest turn.
+
+**Click:** This table groups whole sessions by the agent and model of each session's latest turn, and bills the session's entire cost to that pair. A session that switched models mid-run is therefore charged entirely to the model it ended on, and its earlier turns' spend disappears from this table. The per-turn series next to it attributes the same money differently, turn by turn. Neither table is a quality measure, a price comparison, or a tier taxonomy: they are two ways of grouping observed spend, and a session can appear on one row in one table and on two rows in the other.
+
+**Rule and source:** `routingTable()` in `src/domain/rules/routing.ts` calls `resolvePairing()`, which reads `SessionSummary.lastAgent` and `lastModel`; the session's whole cost is then summed into that one group. `renderOverview()` in `src/presentation/pages/ui.ts` labels the table with this heading.
+
+### Per-turn attribution
+
+**Label:** `per-turn attribution` (the heading over the spend series)
+
+**Hover:** Each turn's cost is billed to the pair that turn ran on, so a session that switched models appears on more than one row.
+
+**Click:** This series bills every turn's own cost to the agent, provider and model that turn actually ran on, so the spend of a session that switched models is split across the pairs it used rather than charged to the one it ended on. It is the honest long-term fix for the routing table's attribution: the two views can disagree about which pair a session's cost belongs to, and the disagreement is the point. The share column is the pair's share of the total turn cost in scope, and it is unknown rather than zero when that total is zero. It is not a per-step price history and it says nothing about which model is better.
+
+**Rule and source:** `perTurnSpendTable()` in `src/domain/rules/routing.ts` groups the stored `metric_spend_pairs` rows by agent, provider and model, sums their `turnCost` and `turnCount`, counts the distinct sessions per pair, and computes each pair's share of the total turn cost; the rows come from `spendByPair()` in `src/domain/rules/metrics.ts`, which is stored with each session's metric snapshot. `BuildOverviewUseCase.execute()` in `src/application/use-cases/overview.ts` reads them through `listSpendPairsForSessions()` in `src/infrastructure/db/sqlite-trace-repository.ts` and returns them as `perTurnSpend`. The metrics tab shows the same per-turn pairs per session under `metrics.spendByPair`.
+
 ## Smell heatmap
 
 **Label:** `Smell Heatmap — recent sessions`
@@ -174,7 +194,7 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
 
 **Click:** The current page has no separate complete/in-progress badge; `success` is a routing-row percentage. It counts only sessions with a recorded successful or failed outcome; in-progress and interrupted sessions are excluded. The UI shows `—` when no session in that row has either outcome, meaning unknown rather than no successes. Check individual sessions before comparing the percentage, because a displayed rate can omit unfinished work. It does not predict how those sessions will end.
 
-**Rule and source:** `routingTable()` in `src/domain/rules/routing.ts` defines settled sessions as those with `outcome === "succeeded"` or `outcome === "failed"`; it leaves `successRate` undefined when no such session exists. `renderOverview()` in `src/presentation/pages/ui.ts` prints `—` when `successRate` is undefined. `Run` in `src/domain/entities/trace.ts` allows `started`, `succeeded`, `failed`, and `interrupted`; `OpencodeV2Ingestion` in `src/infrastructure/opencode/ingestion.ts` does not record `session.idle` as a run outcome.
+**Rule and source:** `routingTable()` in `src/domain/rules/routing.ts` defines settled sessions as those with `outcome === "succeeded"` or `outcome === "failed"`; it leaves `successRate` undefined when no such session exists. `renderOverview()` in `src/presentation/pages/ui.ts` prints `—` when `successRate` is undefined. `Run.status` in `src/domain/entities/trace.ts` allows `started`, `succeeded`, `failed`, `interrupted`, and `idle`; `idle` is terminal, so a session whose only end signal is `session.idle` counts as complete. `OpencodeV2Ingestion.handle()` in `src/infrastructure/opencode/ingestion.ts` records a terminal run row with status `idle` for that event, and `idleOutcome()` keeps an existing `succeeded`, `failed`, or `interrupted` outcome instead of overwriting it: a `session.idle` event is a session-state signal, not a run outcome, so a session that succeeded and then went idle still counts as settled.
 
 ## Empty states
 
@@ -186,37 +206,37 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
 
 **Rule and source:** `waterfall()`, `renderMain()`, `renderOverview()`, `applyRoute()`, and `renderSidebar()` in `src/presentation/pages/ui.ts` render these strings when their step, smell, polluter, blame, nudge, mutation, routing, trap, or session lists are empty. `resolvePairing()` in `src/domain/rules/routing.ts` drops sessions without a model; `clusterTraps()` in `src/domain/rules/traps.ts` creates a cluster for any smell finding. `BuildOverviewUseCase.execute()` in `src/application/use-cases/overview.ts` analyzes at most 60 recent sessions; `SqliteTraceRepository.listSessions()` in `src/infrastructure/db/sqlite-trace-repository.ts` returns at most 500, and `renderOverview()` in `src/presentation/pages/ui.ts` displays 24 heatmap cells.
 
-## Proposed metrics terms
+## Metrics terms
 
 ### Rule marker
 
-**Label:** `rule marker` (not built)
+**Label:** `rule marker`
 
-**Hover:** A proposed user-recorded time when project guidance is said to take effect; not built yet.
+**Hover:** A time you declare as the point where project guidance took effect; it is not proof the rule was loaded.
 
-**Click:** Not built. The proposal defines a rule marker as a user-entered label and time for when a project instruction is said to take effect. It would let the metrics view compare sessions on either side of that declaration. A marker would not record a file change or prove a session loaded the instruction. Use it as a declared boundary, not evidence that the rule caused later results.
+**Click:** A rule marker records a label and the server's timestamp for the moment you say a project instruction took effect. The metrics view's "record marker" button sends the raw project directory and your label; the server stamps the time and stores the pair, and the marker then appears in the view's marker list and as a dashed line across every chart. It is your declaration: TokenTrail does not read the guidance file, check a diff, or record whether a session loaded the rule. Use it as a boundary to compare sessions on either side of it, not as evidence that the rule caused later results. A marker belongs to one project directory, and its label is free text you write.
 
-**Rule and source:** No current code rule produces a marker. The proposed `rule_markers` table stores a directory, `rule_label`, and `marked_at` in `docs/proposal-metrics-over-time.md`; `rule_markers` is not in the current `SCHEMA` in `src/infrastructure/db/sqlite-trace-repository.ts`.
+**Rule and source:** `RecordRuleMarkerUseCase.execute()` in `src/application/use-cases/metrics.ts` stamps `markedAt` on the server and stores the raw `sessions.directory` with the label in the `rule_markers` table, which is part of the `SCHEMA` in `src/infrastructure/db/sqlite-trace-repository.ts`. `MetricsController.post()` in `src/presentation/controllers/metrics-controller.ts` validates the directory against the uncapped `listKnownDirectories()` and returns `201`; a directory the API does not know returns `404`. `POST /api/metrics/markers` requires `Content-Type: application/json` and rejects a foreign `Origin` in `src/infrastructure/http/server.ts`. The metrics page's "record marker" button posts to that path from `src/presentation/pages/ui.ts`.
 
 ### Before/after cohort
 
-**Label:** `before/after cohort` (not built)
+**Label:** `before/after cohort`
 
-**Hover:** A proposed group of sessions with a recorded end, from before or after a user-declared rule time; not built yet.
+**Hover:** The sessions on one side of a rule marker; the comparison describes them and does not explain them.
 
-**Click:** Not built. A cohort is a set of sessions selected on one side of a rule marker, a user-declared time for when project instruction is said to take effect. The proposal includes sessions with a recorded run-end status and no start-time anomaly (a first step earlier than the stored observation time). Before includes sessions first observed before the marker and inactive before it; after includes sessions first observed at or after the marker and inactive before the next marker or query time. Tool-only or compaction-only activity after a marker may be missed because last activity is based on ended steps or the session row. The comparison is descriptive and cannot prove the marker caused a difference.
+**Click:** A cohort is the set of sessions on one side of a rule marker. The before cohort holds complete sessions first observed before the marker and inactive before it; the after cohort holds complete sessions first observed at or after the marker and inactive before the next marker or the query time. A session whose activity crosses the marker, or whose first step predates the stored observation time, is left out of both cohorts; on the charts those sessions are drawn as muted points and are not counted. Each mean carries the number of sessions it was computed from, and a cohort with no eligible session has no mean and no delta. The card is labelled "descriptive only": the comparison describes these sessions, and it cannot prove the marker caused a difference.
 
-**Rule and source:** No current code rule builds cohorts. `docs/proposal-metrics-over-time.md` proposes complete, non-anomalous sessions within the preceding marker window or retained-history start, with `last_activity_at < marked_at` for the before group and `first_observed_at >= marked_at` plus activity before the next marker or query time for the after group. `SqliteTraceRepository.listSessions()` in `src/infrastructure/db/sqlite-trace-repository.ts` defines last activity as `COALESCE(MAX(turns.time_ended), sessions.time_updated)`, so tool and compaction timestamps are not included separately. The proposal's complete-session definition includes `succeeded`, `failed`, `interrupted`, and `idle`; current ingestion does not record `session.idle` as a run status.
+**Rule and source:** `BuildMetricsUseCase.compare()` in `src/application/use-cases/metrics.ts` selects the cohorts: a point with `startTimeAnomaly` is excluded, a point whose `lastActivityAt` reaches the marker is excluded as mixed, and `mean()` returns a null value with zero sessions when a cohort is empty. The two excluded counts are scoped differently, and the page says which is which: the comparison card's `excludedStartTimeAnomalies` counts only the anomalous sessions inside that marker's own before and after windows, the same sessions the cohorts were drawn from, and `excludedMixedSessions` counts only the sessions that cross a marker boundary; the scope line above the charts shows the series-level count, which is every anomalous complete session in the project directory, whether or not it falls near this marker. `SqliteTraceRepository.listSessions()` in `src/infrastructure/db/sqlite-trace-repository.ts` defines last activity as `COALESCE(MAX(turns.time_ended), sessions.time_updated)`, so tool and compaction timestamps are not included separately. The complete-session definition includes `succeeded`, `failed`, `interrupted`, and `idle`.
 
 ### First observed activity
 
-**Label:** `first observed activity` (not built as a metrics chart)
+**Label:** `first observed activity`
 
-**Hover:** The proposed chart uses a stored observation time, not a verified session start; the chart is not built yet.
+**Hover:** The time TokenTrail first stored the session, not a verified session start.
 
-**Click:** Not built as a metrics-chart axis. The proposal would label the time TokenTrail first stored the session `first observed activity`; that time is not necessarily when the session started. A first step earlier than the stored observation time would be flagged as an anomaly and excluded from proposed before/after groups around a user-declared rule-change time. A session first seen after installation may still land on the wrong side of that time if no earlier event was stored. Treat the timestamp as first observed activity, not a verified start time.
+**Click:** The chart's x-axis is `first observed activity`: the moment TokenTrail first stored the session, which is not necessarily when the session started. The charts put one dot per session in that order, and the first and last date sit under the axis. A first step earlier than the stored observation time is flagged as a start-time anomaly, drawn as a warning dot, and left out of the before/after cohorts. A session first seen after installation can still land on the wrong side of a marker if no earlier event was stored. Read the axis as first observed activity, never as session start.
 
-**Rule and source:** No current chart uses this label. `docs/proposal-metrics-over-time.md` proposes `sessions.time_created` as the chart time and calls it `first observed activity`; `SqliteTraceRepository.upsertSession()` in `src/infrastructure/db/sqlite-trace-repository.ts` does not update `time_created` on conflict, and `OpencodeV2Ingestion.sessionOutcome()` in `src/infrastructure/opencode/ingestion.ts` may create the session row from a later event.
+**Rule and source:** `sessions.time_created` is the chart time, stored as `first_observed_at` in `metric_snapshots` and returned as `firstObservedAt` on each point of `MetricsSeries` in `src/application/use-cases/metrics.ts`; `measureSession()` in `src/domain/rules/metrics.ts` sets `startTimeAnomaly` when the first turn's `timeStarted` precedes it. `SqliteTraceRepository.upsertSession()` in `src/infrastructure/db/sqlite-trace-repository.ts` does not update `time_created` on conflict, and `OpencodeV2Ingestion.sessionOutcome()` in `src/infrastructure/opencode/ingestion.ts` may create the session row from a later event. The metrics page draws this label as the x-axis caption through `expl("first_observed", ...)` in `src/presentation/pages/ui.ts`.
 
 ## Copy map
 
@@ -277,6 +297,16 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
     "tooltip": "This row sends much more model input per step than the typical row for this agent.",
     "explain": "A routing row groups whole sessions by the agent and model used on each session's latest step. The context note fires when the row's average billed prompt tokens per step are above twice the median, the middle value among that agent's rows. Billed prompt tokens combine uncached and cached input. Check whether the extra context is needed before changing models; the price note separately compares observed spend per million prompt tokens. A session that switched models is assigned to its latest pairing, and a high context count does not prove the extra input was unnecessary."
   },
+  "routing_attribution": {
+    "label": "whole-session attribution",
+    "tooltip": "The routing table charges a whole session to the pair of its latest turn.",
+    "explain": "This table groups whole sessions by the agent and model of each session's latest turn, and bills the session's entire cost to that pair. A session that switched models mid-run is therefore charged entirely to the model it ended on, and its earlier turns' spend disappears from this table. The per-turn series next to it attributes the same money differently, turn by turn. Neither table is a quality measure, a price comparison, or a tier taxonomy: they are two ways of grouping observed spend, and a session can appear on one row in one table and on two rows in the other."
+  },
+  "per_turn_attribution": {
+    "label": "per-turn attribution",
+    "tooltip": "Each turn's cost is billed to the pair that turn ran on, so a session that switched models appears on more than one row.",
+    "explain": "This series bills every turn's own cost to the agent, provider and model that turn actually ran on, so the spend of a session that switched models is split across the pairs it used rather than charged to the one it ended on. It is the honest long-term fix for the routing table's attribution: the two views can disagree about which pair a session's cost belongs to, and the disagreement is the point. The share column is the pair's share of the total turn cost in scope, and it is unknown rather than zero when that total is zero. It is not a per-step price history and it says nothing about which model is better."
+  },
   "smell_heatmap": {
     "label": "Smell Heatmap — recent sessions",
     "tooltip": "Each cell marks which problem types appeared in one displayed recent session.",
@@ -319,18 +349,18 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
   },
   "rule_marker": {
     "label": "rule marker",
-    "tooltip": "A proposed user-recorded time when project guidance is said to take effect; not built yet.",
-    "explain": "Not built. The proposal defines a rule marker as a user-entered label and time for when a project instruction is said to take effect. It would let the metrics view compare sessions on either side of that declaration. A marker would not record a file change or prove a session loaded the instruction. Use it as a declared boundary, not evidence that the rule caused later results."
+    "tooltip": "A time you declare as the point where project guidance took effect; it is not proof the rule was loaded.",
+    "explain": "A rule marker records a label and the server's timestamp for the moment you say a project instruction took effect. The metrics view's \"record marker\" button sends the raw project directory and your label; the server stamps the time and stores the pair, and the marker then appears in the view's marker list and as a dashed line across every chart. It is your declaration: TokenTrail does not read the guidance file, check a diff, or record whether a session loaded the rule. Use it as a boundary to compare sessions on either side of it, not as evidence that the rule caused later results. A marker belongs to one project directory, and its label is free text you write."
   },
   "cohort": {
     "label": "before/after cohort",
-    "tooltip": "A proposed group of sessions with a recorded end, from before or after a user-declared rule time; not built yet.",
-    "explain": "Not built. A cohort is a set of sessions selected on one side of a rule marker, a user-declared time for when project instruction is said to take effect. The proposal includes sessions with a recorded run-end status and no start-time anomaly (a first step earlier than the stored observation time). Before includes sessions first observed before the marker and inactive before it; after includes sessions first observed at or after the marker and inactive before the next marker or query time. Tool-only or compaction-only activity after a marker may be missed because last activity is based on ended steps or the session row. The comparison is descriptive and cannot prove the marker caused a difference."
+    "tooltip": "The sessions on one side of a rule marker; the comparison describes them and does not explain them.",
+    "explain": "A cohort is the set of sessions on one side of a rule marker. The before cohort holds complete sessions first observed before the marker and inactive before it; the after cohort holds complete sessions first observed at or after the marker and inactive before the next marker or the query time. A session whose activity crosses the marker, or whose first step predates the stored observation time, is left out of both cohorts; on the charts those sessions are drawn as muted points and are not counted. Each mean carries the number of sessions it was computed from, and a cohort with no eligible session has no mean and no delta. The card is labelled \"descriptive only\": the comparison describes these sessions, and it cannot prove the marker caused a difference. The two excluded counts are scoped differently: the card's anomaly count covers only the sessions inside that marker's own windows, while the scope line above the charts counts every anomalous complete session in the project directory."
   },
   "first_observed": {
     "label": "first observed activity",
-    "tooltip": "The proposed chart uses a stored observation time, not a verified session start; the chart is not built yet.",
-    "explain": "Not built as a metrics-chart axis. The proposal would label the time TokenTrail first stored the session `first observed activity`; that time is not necessarily when the session started. A first step earlier than the stored observation time would be flagged as an anomaly and excluded from proposed before/after groups around a user-declared rule-change time. A session first seen after installation may still land on the wrong side of that time if no earlier event was stored. Treat the timestamp as first observed activity, not a verified start time."
+    "tooltip": "The time TokenTrail first stored the session, not a verified session start.",
+    "explain": "The chart's x-axis is `first observed activity`: the moment TokenTrail first stored the session, which is not necessarily when the session started. The charts put one dot per session in that order, and the first and last date sit under the axis. A first step earlier than the stored observation time is flagged as a start-time anomaly, drawn as a warning dot, and left out of the before/after cohorts. A session first seen after installation can still land on the wrong side of a marker if no earlier event was stored. Read the axis as first observed activity, never as session start."
   }
 }
 ```

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { routingTable } from "../src/domain/rules/routing.ts"
+import { perTurnSpendTable, routingTable } from "../src/domain/rules/routing.ts"
 import type { SessionSummary } from "../src/domain/entities/trace.ts"
+import type { SpendPairRow } from "../src/domain/entities/metrics.ts"
 
 function summary(sessionID: string, agent: string, model: string, over: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -154,5 +155,78 @@ describe("routing grouping", () => {
       summary("s3", "build", "m", { outcome: undefined }),
     ])
     expect(rows[0]?.successRate).toBeCloseTo(0.5, 10)
+  })
+})
+
+// The per-turn series: a different attribution from the routing table. The
+// routing table bills a whole session to the pair of its latest turn; the
+// per-turn series bills every turn to the pair it ran on.
+
+describe("per-turn spend attribution", () => {
+  const pair = (
+    sessionID: string,
+    agent: string,
+    providerID: string,
+    modelID: string,
+    turnCost: number,
+    turnCount = 1,
+  ): SpendPairRow => ({ sessionID, agent, providerID, modelID, turnCost, turnCount })
+
+  test("each turn's cost is billed to the pair it ran on", () => {
+    const rows = perTurnSpendTable([
+      pair("s1", "build", "p", "m-a", 0.5),
+      pair("s1", "build", "p", "m-b", 0.25),
+      pair("s2", "build", "p", "m-a", 0.25),
+    ])
+    expect(rows).toHaveLength(2)
+    const a = rows.find((r) => r.modelID === "m-a")
+    const b = rows.find((r) => r.modelID === "m-b")
+    // m-a ran on two sessions' turns; its cost is the sum of those turns
+    expect(a?.turnCost).toBeCloseTo(0.75, 10)
+    expect(a?.turnCount).toBe(2)
+    expect(a?.sessions).toBe(2)
+    // m-b ran on one session's turn, beside m-a's turn on the same session
+    expect(b?.turnCost).toBeCloseTo(0.25, 10)
+    expect(b?.sessions).toBe(1)
+  })
+
+  test("a session that used two pairs appears in both rows", () => {
+    // This is the whole point: the routing table would bill s1 entirely to
+    // the pair of its latest turn.
+    const rows = perTurnSpendTable([
+      pair("s1", "build", "p", "m-a", 0.5),
+      pair("s1", "build", "p", "m-b", 0.5),
+    ])
+    expect(rows).toHaveLength(2)
+    expect(rows.every((r) => r.sessions === 1)).toBe(true)
+  })
+
+  test("each row's share is of the total turn cost", () => {
+    const rows = perTurnSpendTable([
+      pair("s1", "build", "p", "m-a", 0.75),
+      pair("s1", "build", "p", "m-b", 0.25),
+    ])
+    const a = rows.find((r) => r.modelID === "m-a")
+    expect(a?.share).toBeCloseTo(0.75, 10)
+    expect(rows.reduce((sum, r) => sum + (r.share ?? 0), 0)).toBeCloseTo(1, 10)
+  })
+
+  test("a zero total leaves the share unknown, not zero", () => {
+    const rows = perTurnSpendTable([pair("s1", "build", "p", "m-a", 0)])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.share).toBeNull()
+  })
+
+  test("the rows are ordered by spend", () => {
+    const rows = perTurnSpendTable([
+      pair("s1", "build", "p", "small", 0.1),
+      pair("s1", "build", "p", "big", 0.9),
+    ])
+    expect(rows[0]?.modelID).toBe("big")
+    expect(rows[1]?.modelID).toBe("small")
+  })
+
+  test("no pairs means no rows", () => {
+    expect(perTurnSpendTable([])).toEqual([])
   })
 })

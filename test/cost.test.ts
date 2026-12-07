@@ -104,6 +104,7 @@ describe("Ingestion cost handling", () => {
       listMetricSnapshots: async () => [],
       listTrapSignatures: async () => [],
       listSpendPairs: async () => [],
+      listSpendPairsForSessions: async () => [],
       listRuleMarkers: async () => [],
       getRuleMarker: async () => undefined,
       saveMetricSnapshot: async () => undefined,
