@@ -16,6 +16,7 @@ export type TrapCluster = {
   signature: string
   sessions: { sessionID: string; title?: string }[]
   occurrences: number
+  /** sum of the distinct sessions' costs in this cluster, each session counted once */
   totalSessionCost: number
   worstExample?: string
 }
@@ -36,9 +37,9 @@ export function clusterTraps(inputs: SessionSmells[]): TrapCluster[] {
       }
       if (!cluster.sessions.some((s) => s.sessionID === input.sessionID)) {
         cluster.sessions.push({ sessionID: input.sessionID, title: input.title })
+        cluster.totalSessionCost += input.cost
       }
       cluster.occurrences++
-      cluster.totalSessionCost = input.cost
       if (smell.severity === "high" || !cluster.worstExample) cluster.worstExample = smell.title
       byKey.set(key, cluster)
     }

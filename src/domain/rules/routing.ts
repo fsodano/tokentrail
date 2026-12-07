@@ -13,7 +13,7 @@ export type RoutingRow = {
   costPerStep: number
   avgFirstTokenMs?: number
   successRate: number
-  /** set when this pairing costs > 2x the agent's median cost/step */
+  /** set when this pairing's cost/step is > 3x the agent's cheapest observed pairing's cost/step (> 0) and the pairing has >= 2 sessions */
   flag?: string
 }
 
