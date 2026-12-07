@@ -3,8 +3,10 @@
 // shapes; other agent runtimes add their own adapter against the same port.
 
 import type { TraceRepository } from "../../application/ports/trace-repository.ts"
-import type { ToolCall } from "../../domain/entities/trace.ts"
+import type { PriceProvider } from "../../application/ports/price-provider.ts"
+import type { ToolCall, Turn } from "../../domain/entities/trace.ts"
 import { emptyTokens } from "../../domain/entities/trace.ts"
+import { estimateCostUsd, promptSize } from "../../domain/rules/cost.ts"
 
 const EVENT_TYPES = [
   "session.created",
@@ -45,11 +47,14 @@ type AnyEvent = {
 
 export class OpencodeV2Ingestion {
   private readonly repo: TraceRepository
+  private readonly prices?: PriceProvider
   private toolNames = new Map<string, string>()
+  private turnModels = new Map<string, { providerID?: string; modelID?: string }>()
   private directorySeen = new Set<string>()
 
-  constructor(repo: TraceRepository) {
+  constructor(repo: TraceRepository, prices?: PriceProvider) {
     this.repo = repo
+    this.prices = prices
   }
 
   eventTypes(): readonly string[] {
@@ -158,9 +163,11 @@ export class OpencodeV2Ingestion {
           return
         case "session.step.started": {
           const model = event.data.model as { providerID?: string; id?: string } | undefined
+          const messageID = str(event.data.assistantMessageID) ?? ""
+          if (messageID) this.turnModels.set(messageID, { providerID: str(model?.providerID), modelID: str(model?.id) })
           await this.repo.upsertTurn({
             sessionID,
-            messageID: str(event.data.assistantMessageID) ?? "",
+            messageID,
             agent: str(event.data.agent),
             providerID: str(model?.providerID),
             modelID: str(model?.id),
@@ -174,26 +181,33 @@ export class OpencodeV2Ingestion {
         case "session.step.first-token":
           await this.repo.recordFirstToken(sessionID, str(event.data.assistantMessageID) ?? "", num(event.created))
           return
-        case "session.step.ended":
+        case "session.step.ended": {
+          const messageID = str(event.data.assistantMessageID) ?? ""
+          const tokens = tokenUsage(event.data.tokens)
+          const cost = await this.turnCost(sessionID, messageID, tokens, num(event.data.cost))
           await this.repo.upsertTurn({
             sessionID,
-            messageID: str(event.data.assistantMessageID) ?? "",
+            messageID,
             finish: str(event.data.finish),
-            cost: num(event.data.cost),
-            tokens: tokenUsage(event.data.tokens),
+            cost,
+            tokens,
             timeEnded: num(event.created),
             files: Array.isArray(event.data.files) ? (event.data.files as string[]) : undefined,
             seq: 0,
           })
           return
+        }
         case "session.step.failed": {
           const err = event.data.error as { message?: string; type?: string } | undefined
+          const tokens = tokenUsage(event.data.tokens)
+          const messageID = str(event.data.assistantMessageID) ?? ""
+          const cost = await this.turnCost(sessionID, messageID, tokens, num(event.data.cost))
           await this.repo.upsertTurn({
             sessionID,
-            messageID: str(event.data.assistantMessageID) ?? "",
+            messageID,
             finish: str(event.data.finish) ?? "error",
-            cost: num(event.data.cost),
-            tokens: tokenUsage(event.data.tokens),
+            cost,
+            tokens,
             timeEnded: num(event.created),
             error: err ? `${err.type ?? "error"}: ${err.message ?? ""}` : "step failed",
             seq: 0,
@@ -252,7 +266,7 @@ export class OpencodeV2Ingestion {
             eventID: str(event.id) ?? "",
             reason: str(event.data.reason),
             timeEnded: num(event.created),
-            cost: num(event.data.cost),
+            cost: await this.auxCost(sessionID, tokenUsage(event.data.tokens), num(event.data.cost)),
             tokens: tokenUsage(event.data.tokens),
             seq: 0,
           })
@@ -263,7 +277,7 @@ export class OpencodeV2Ingestion {
             eventID: str(event.id) ?? "",
             reason: str(event.data.reason),
             timeEnded: num(event.created),
-            cost: num(event.data.cost),
+            cost: await this.auxCost(sessionID, tokenUsage(event.data.tokens), num(event.data.cost)),
             tokens: tokenUsage(event.data.tokens),
             seq: 0,
           })
@@ -271,12 +285,13 @@ export class OpencodeV2Ingestion {
         case "session.usage.recorded": {
           const source = str(event.data.source)
           if (source === "compaction") return // counted via compaction events
+          const tokens = tokenUsage(event.data.tokens)
           await this.repo.upsertAuxUsage({
             sessionID,
             eventID: str(event.id) ?? "",
             source: source ?? "aux",
-            cost: num(event.data.cost),
-            tokens: tokenUsage(event.data.tokens),
+            cost: await this.auxCost(sessionID, tokens, num(event.data.cost)),
+            tokens,
           })
           return
         }
@@ -310,6 +325,40 @@ export class OpencodeV2Ingestion {
     }
   }
 
+  /**
+   * The cost to store for a step. OpenCode's event stream reports the step's
+   * USD cost; when that is missing or zero (older runtimes, costs that the
+   * runtime did not price) estimate it from the step's tokens and the model's
+   * pricing, using the same billing math the runtime itself applies.
+   */
+  private async turnCost(
+    sessionID: string,
+    messageID: string,
+    tokens: ReturnType<typeof tokenUsage>,
+    reported: number,
+  ): Promise<number> {
+    if (reported > 0) return reported
+    if (!this.prices || !hasTokens(tokens)) return reported
+    const model = this.turnModels.get(messageID) ?? (await this.repo.getTurn(sessionID, messageID)) ?? undefined
+    if (!model?.providerID || !model?.modelID) return reported
+    const price = await this.prices.priceFor(model.providerID, model.modelID, promptSize(tokens))
+    return price ? estimateCostUsd(tokens, price) : reported
+  }
+
+  /** Same fallback for compaction and aux usage, priced at the session's model. */
+  private async auxCost(
+    sessionID: string,
+    tokens: ReturnType<typeof tokenUsage>,
+    reported: number,
+  ): Promise<number> {
+    if (reported > 0) return reported
+    if (!this.prices || !hasTokens(tokens)) return reported
+    const session = await this.repo.getSession(sessionID)
+    if (!session?.providerID || !session.modelID) return reported
+    const price = await this.prices.priceFor(session.providerID, session.modelID, promptSize(tokens))
+    return price ? estimateCostUsd(tokens, price) : reported
+  }
+
   private async sessionOutcome(sessionID: string, event: AnyEvent, outcome: string): Promise<void> {
     await this.repo.upsertSession({
       sessionID,
@@ -336,7 +385,18 @@ function str(v: unknown): string | undefined {
 }
 
 function num(v: unknown): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : 0
+  if (typeof v === "number" && Number.isFinite(v)) return v
+  // branded values (USD costs) reach the public event stream serialized as
+  // numeric strings; plain JSON numbers would lose that nuance
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v)
+    if (Number.isFinite(n)) return n
+  }
+  return 0
+}
+
+function hasTokens(tokens: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }): boolean {
+  return tokens.input + tokens.output + tokens.reasoning + tokens.cacheRead + tokens.cacheWrite > 0
 }
 
 function tokenUsage(v: unknown) {

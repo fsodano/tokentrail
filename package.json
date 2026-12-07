@@ -1,6 +1,6 @@
 {
   "name": "tokentrail",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local token observability for OpenCode V2: turn waterfall, tool context delta, token smells, and one-click AGENTS.md patches.",
   "type": "module",
   "license": "MIT",

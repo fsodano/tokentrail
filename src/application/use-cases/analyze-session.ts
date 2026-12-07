@@ -39,6 +39,7 @@ export class AnalyzeSessionUseCase implements AnalyzeSession {
         agent: trace.session.agent,
         providerID: trace.session.providerID,
         modelID: trace.session.modelID,
+        timeCreated: trace.session.timeCreated,
       },
       trace.turns,
       trace.toolCalls,
@@ -57,7 +58,6 @@ export class AnalyzeSessionUseCase implements AnalyzeSession {
     if (!ref?.providerID || !ref.modelID) return undefined
     return this.prices.inputPricePerToken(ref.providerID, ref.modelID)
   }
-
   /**
    * Wasted Burn: spend on steps that a revert later rolled back. A committed
    * revert points at the message history was restored to; every step after

@@ -98,7 +98,7 @@ describe("SQLite trace repository", () => {
       outputText: "x".repeat(40_000),
     })
 
-    const prices: PriceProvider = { inputPricePerToken: async () => 2e-6 }
+    const prices: PriceProvider = { inputPricePerToken: async () => 2e-6, priceFor: async () => undefined }
     const analyze = new AnalyzeSessionUseCase(repo, prices)
     const analysis = await analyze.execute({ sessionID: "s2" })
 
@@ -123,7 +123,7 @@ describe("SQLite trace repository", () => {
   test("patch use case reports clean sessions without a smell", async () => {
     const repo = await SqliteTraceRepository.open(join(dir, "t3.db"))
     await repo.upsertSession({ ...session, sessionID: "s3" })
-    const prices: PriceProvider = { inputPricePerToken: async () => undefined }
+    const prices: PriceProvider = { inputPricePerToken: async () => undefined, priceFor: async () => undefined }
     const analyze = new AnalyzeSessionUseCase(repo, prices)
     const built = await new BuildAgentsPatchUseCase(analyze).execute({ sessionID: "s3" })
     expect(built.ok).toBe(false)
