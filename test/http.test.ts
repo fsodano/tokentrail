@@ -129,8 +129,11 @@ describe("the metrics API over HTTP", () => {
     path: string,
     body: unknown,
     headers: Record<string, string> = {},
+    // the host the request is sent to: it decides the Host header the guard
+    // compares the origin against
+    host = `127.0.0.1:${PORT}`,
   ): Promise<{ status: number; body: string }> => {
-    const response = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+    const response = await fetch(`http://${host}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
@@ -209,18 +212,36 @@ describe("the metrics API over HTTP", () => {
     // the browser sends the dashboard's own origin, port included: a guard
     // that compared against a fixed port list would refuse the page's own
     // requests and break the patch button
-    for (const origin of [`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]) {
+    for (const host of [`localhost:${PORT}`, `127.0.0.1:${PORT}`]) {
       const response = await post(
         "/api/metrics/markers",
         { directory: "/work/tokentrail", ruleLabel: "own origin" },
-        { origin },
+        { origin: `http://${host}` },
+        host,
       )
       expect(response.status).toBe(201)
     }
   })
 
+  test("a post from another local port is refused", async () => {
+    // a page served from http://localhost:9999 is a different origin from
+    // the dashboard, even though it is on this machine: it must not be able
+    // to move a marker into a live session
+    const response = await post(
+      "/api/metrics/markers",
+      { directory: "/work/tokentrail", ruleLabel: "other port" },
+      { origin: "http://localhost:9999" },
+    )
+    expect(response.status).toBe(403)
+  })
+
   test("a patch post from a foreign origin is refused too", async () => {
     const response = await post("/api/patch", { sessionID: "ses_1" }, { origin: "https://evil.example" })
+    expect(response.status).toBe(403)
+  })
+
+  test("a patch post from another local port is refused too", async () => {
+    const response = await post("/api/patch", { sessionID: "ses_1" }, { origin: "http://localhost:9999" })
     expect(response.status).toBe(403)
   })
 
@@ -229,7 +250,7 @@ describe("the metrics API over HTTP", () => {
     const response = await post(
       "/api/patch",
       { sessionID: "ses_1" },
-      { origin: `http://localhost:${PORT}` },
+      { origin: `http://127.0.0.1:${PORT}` },
     )
     expect(response.status).not.toBe(403)
     expect(response.status).not.toBe(415)
