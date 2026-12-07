@@ -76,7 +76,7 @@ export function createNudgeTracker(): NudgeTracker {
           if (n === REREAD_MIN) {
             decision = {
               kind: "edit_loop",
-              text: `TokenTrail: ${key} has been edited ${n} times in a row. Break the edit-check cycle: run the tests once and fix from the full output.`,
+              text: `TokenTrail: ${key} has been edited ${n} times in this run. Break the edit-check cycle: run the tests once and fix from the full output.`,
             }
           }
         }

@@ -1,5 +1,6 @@
-// Git ROI seed: snapshot the working-tree status when a session goes idle,
-// so session spend can later be judged per outcome (waste-per-outcome).
+// Git ROI seed: snapshot the working-tree status at the end of a run (idle
+// and the execution.* end events), so session spend can later be judged per
+// outcome (waste-per-outcome).
 // Only sessions in this plugin instance's own directory are snapshotted —
 // the vcs domain is location-scoped.
 

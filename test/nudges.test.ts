@@ -56,6 +56,28 @@ describe("nudge tracker", () => {
     expect(t.observe(edit("src/a.ts"))?.kind).toBe("edit_loop")
   })
 
+  test("the edit-loop nudge counts edits per run, not consecutive ones", () => {
+    const t = createNudgeTracker()
+    const edit = (p: string) => ({ name: "edit", status: "success" as const, inputSummary: p })
+    t.observe(edit("src/a.ts"))
+    // a different file in between: the edits of src/a.ts are not consecutive
+    t.observe(edit("src/b.ts"))
+    t.observe(edit("src/a.ts"))
+    const third = t.observe(edit("src/a.ts"))
+    expect(third.kind).toBe("edit_loop")
+    // so the message must not claim the edits were in a row
+    expect(third.text).toContain("has been edited 3 times in this run")
+    expect(third.text).not.toContain("in a row")
+  })
+
+  test("the shell-failure nudge keeps its consecutive-failure claim", () => {
+    // consecutiveShellFails really does reset on a success, so "consecutive" holds here
+    const t = createNudgeTracker()
+    t.observe(shell("a", "failed", "Exit code: 1"))
+    t.observe(shell("b", "failed", "Exit code: 1"))
+    expect(t.observe(shell("c", "failed", "Exit code: 1"))?.text).toContain("3 consecutive failing shell calls")
+  })
+
   test("a different completed tool breaks the shell-failure run", () => {
     const t = createNudgeTracker()
     t.observe(shell("a", "failed", "Exit code: 1"))

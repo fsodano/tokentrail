@@ -328,7 +328,7 @@ export const UI_HTML = `<!doctype html>
       (state.data.project ? '<a class="link" href="' + esc(state.data.project.path) + '" data-project="' + esc(state.data.project.key) + '">project: ' + esc(state.data.project.name) + '</a>' : '') +
       (a.session.parentID ? '<span class="tag">subagent of ' + esc(a.session.parentID.slice(0, 12)) + '…</span>' : '') +
       (t.revertedCost > 0 ? '<span class="tag" style="color:var(--red);border-color:#7f1d1d">contains reverted work</span>' : '') +
-      (state.data.vcsFiles ? '<span class="tag">git: ' + state.data.vcsFiles.count + ' file(s) touched at idle</span>' : '') +
+      (state.data.vcsFiles ? '<span class="tag">git: ' + state.data.vcsFiles.count + ' file(s) touched at run end</span>' : '') +
       '</div>';
     html += '<div class="stats">' +
       stat("session cost", fmt$(t.cost + t.auxCost + t.compactionCost), "") +

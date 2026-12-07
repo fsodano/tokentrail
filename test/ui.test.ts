@@ -94,6 +94,13 @@ describe("dashboard script", () => {
     expect(UI_HTML).not.toContain("r.flag")
   })
 
+  test("the git tag says the snapshot was taken at the end of a run", () => {
+    // GitRoiEngine.handle() snapshots on session.idle AND on
+    // session.execution.succeeded/.failed/.interrupted, so "at idle" was wrong.
+    expect(UI_HTML).toContain("file(s) touched at run end")
+    expect(UI_HTML).not.toContain("file(s) touched at idle")
+  })
+
   test("long labels are truncated by the CSS, with the full text in a title", () => {
     // the trap worst example and the heatmap label are no longer sliced
     expect(UI_HTML).not.toContain('(t.worstExample || "").slice(0, 70)')
