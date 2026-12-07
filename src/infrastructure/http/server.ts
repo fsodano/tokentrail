@@ -3,7 +3,8 @@
 
 import http from "node:http"
 import type { Controller, HttpRequest } from "../../presentation/controllers/protocols.ts"
-import { UI_HTML } from "../../presentation/pages/ui.ts"
+import { uiHtml } from "../../presentation/pages/ui.ts"
+import { isUiRoute } from "../../presentation/links.ts"
 
 export type UiServer = {
   port: number
@@ -96,9 +97,12 @@ async function route(controllers: Controller[], req: http.IncomingMessage, res: 
     const path = url.split("?")[0] ?? "/"
     const method = (req.method ?? "GET").toUpperCase() as HttpRequest["method"]
 
-    if (method === "GET" && path === "/") {
+    // Every dashboard page is the same document: the page reads the path and
+    // shows the session, project or overview it names. Serving it on the deep
+    // links is what makes `/session/<id>` shareable.
+    if (method === "GET" && isUiRoute(path)) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
-      res.end(UI_HTML)
+      res.end(uiHtml())
       return
     }
     if (method === "GET" && path === "/api/health") {

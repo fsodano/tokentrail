@@ -48,6 +48,45 @@ shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative 
 
 **`npx tokentrail`** — offline dark viewer for `~/.tokentrail/traces.db` when OpenCode isn't running.
 
+## Canonical URLs
+
+Every session, project and view has a link you can open, copy or share. The dashboard is one document that reads the path, so a link always lands on exactly that thing:
+
+| URL | Shows |
+| --- | --- |
+| `http://localhost:4319/` | the newest session (the path rewrites itself to that session's link) |
+| `http://localhost:4319/session/<sessionID>` | one session: waterfall, smells, polluters, blame |
+| `http://localhost:4319/project/<projectKey>` | one project: its spend and its sessions |
+| `http://localhost:4319/overview` | the across-sessions dashboard |
+
+A project is the working directory a session ran in. Its key is the directory's last segment plus a short digest of the full path (`tokentrail-2572ab73`), so it stays readable and two projects with the same name stay apart. The key is stable across restarts.
+
+The JSON API hands out the same links, so a client never has to know the path shapes:
+
+```jsonc
+// GET /api/sessions
+{
+  "server": { "version": "2.4.5", "port": 4319, "dbPath": "…", "baseUrl": "http://localhost:4319" },
+  "sessions": [
+    {
+      "sessionID": "ses_…",
+      "path": "/session/ses_…",
+      "url": "http://localhost:4319/session/ses_…",
+      "project": {
+        "key": "tokentrail-2572ab73",
+        "name": "tokentrail",
+        "directory": "/Users/me/work/tokentrail",
+        "path": "/project/tokentrail-2572ab73",
+        "url": "http://localhost:4319/project/tokentrail-2572ab73"
+      }
+      // … the usual session fields
+    }
+  ]
+}
+```
+
+`GET /api/sessions/<sessionID>` returns the session's own `path`/`url` and its project link; `GET /api/overview` returns the overview's `url` and a link per row; `GET /api/projects` lists every project with its sessions, spend and link.
+
 
 
 ## Options
@@ -77,6 +116,8 @@ When two projects load the plugin, the first instance holds the port; every inst
 ## OpenChamber companion
 
 [openchamber-tokentrail-extension](https://github.com/fsodano/openchamber-tokentrail-extension) is a read-only OpenChamber extension for this server: a rail side panel (server live/down, version, port, db path, this project's spend + smells, current session's spend + smells, an *Open dashboard* button that opens `http://localhost:4319` in OpenChamber's browser panel) and a host-drawn Work Status section ("TokenTrail") with a live dot, a dashboard chip, spend, and the top smell or recurring trap. It talks to this server's HTTP API through its own local service — no MCP involved. Install it in OpenChamber's Settings → Extensions.
+
+The extension links straight to the dashboard's [canonical URLs](#canonical-urls): the current session's title and every recent session open that session's page, *Open project* opens the project's page, and the Work Status chips point at the dashboard, the open session and the project.
 
 ## Privacy
 
@@ -112,6 +153,6 @@ The core only speaks trace entities (`src/domain/entities/trace.ts`). A new runt
 
 ```sh
 bun install
-bun test          # 17 tests
+bun test          # 72 tests
 bunx tsc --noEmit # strict typecheck
 ```

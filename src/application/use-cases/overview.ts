@@ -13,6 +13,8 @@ export type SessionOverviewRow = {
   sessionID: string
   title?: string
   parentID?: string
+  /** The project's working directory, so clients can link to the project. */
+  directory?: string
   cost: number
   steps: number
   lastActivity: number
@@ -51,6 +53,7 @@ export class BuildOverviewUseCase implements BuildOverview {
         sessionID: summary.sessionID,
         title: summary.title,
         parentID: summary.parentID,
+        directory: summary.directory,
         cost: summary.cost + summary.auxCost + summary.compactionCost,
         steps: summary.steps,
         lastActivity: summary.lastActivity,
