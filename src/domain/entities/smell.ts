@@ -40,7 +40,7 @@ export type TokenSmell =
 
 export type SessionRef = Pick<
   Session,
-  "sessionID" | "title" | "parentID" | "directory" | "agent" | "providerID" | "modelID"
+  "sessionID" | "title" | "parentID" | "directory" | "agent" | "providerID" | "modelID" | "timeCreated"
 >
 
 export type Totals = {

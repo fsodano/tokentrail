@@ -271,8 +271,42 @@ export class SqliteTraceRepository implements TraceRepository {
     }
   }
 
-  // -- writes ----------------------------------------------------------------
+  async getSession(sessionID: string): Promise<Session | undefined> {
+    const r = this.db.get<Record<string, unknown>>(`SELECT * FROM sessions WHERE session_id = ?`, [sessionID])
+    return r ? sessionFrom(r) : undefined
+  }
 
+  async getTurn(sessionID: string, messageID: string): Promise<Turn | undefined> {
+    const r = this.db.get<Record<string, unknown>>(`SELECT * FROM turns WHERE session_id = ? AND message_id = ?`, [
+      sessionID,
+      messageID,
+    ])
+    return r ? turnFrom(r) : undefined
+  }
+
+  async turnsMissingCost(limit: number): Promise<Turn[]> {
+    return this.db
+      .all<Record<string, unknown>>(
+        `SELECT * FROM turns
+          WHERE cost = 0
+            AND (input_tokens + cached_tokens + output_tokens + reasoning_tokens) > 0
+            AND provider_id IS NOT NULL AND model_id IS NOT NULL
+          ORDER BY time_ended
+          LIMIT ?`,
+        [limit],
+      )
+      .map(turnFrom)
+  }
+
+  async updateTurnCost(sessionID: string, messageID: string, cost: number): Promise<void> {
+    this.db.run(`UPDATE turns SET cost = ? WHERE session_id = ? AND message_id = ? AND cost = 0`, [
+      cost,
+      sessionID,
+      messageID,
+    ])
+  }
+
+  // -- writes ----------------------------------------------------------------
   async upsertSession(row: Session): Promise<void> {
     this.db.run(
       `INSERT INTO sessions (session_id, parent_id, project_id, directory, title, agent, provider_id, model_id, source, time_created, time_updated, outcome)

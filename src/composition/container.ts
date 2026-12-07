@@ -17,6 +17,8 @@ import { serveUi, type UiServer } from "../infrastructure/http/server.ts"
 import { AnalyzeSessionUseCase } from "../application/use-cases/analyze-session.ts"
 import { ListSessionsUseCase } from "../application/use-cases/list-sessions.ts"
 import { BuildAgentsPatchUseCase } from "../application/use-cases/build-agents-patch.ts"
+import { estimateCostUsd, promptSize } from "../domain/rules/cost.ts"
+import type { PriceProvider } from "../application/ports/price-provider.ts"
 import { SessionsController } from "../presentation/controllers/sessions-controller.ts"
 import { AnalysisController } from "../presentation/controllers/analysis-controller.ts"
 import { PatchController } from "../presentation/controllers/patch-controller.ts"
@@ -88,7 +90,8 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   const repo: TraceRepository = await SqliteTraceRepository.open(dbPath)
 
   // ingestion: V2 event stream -> trace repository
-  const ingestion = new OpencodeV2Ingestion(repo)
+  const prices = new OpencodePriceProvider(() => ctx.model.list())
+  const ingestion = new OpencodeV2Ingestion(repo, prices)
   const nudges = options.nudges === false ? undefined : new NudgeEngine(repo, ctx.session.instructions.entry)
   const gitRoi = new GitRoiEngine(repo, () => ctx.vcs.status(), ctx.location?.directory)
   const controller = new AbortController()
@@ -110,11 +113,30 @@ export async function buildContainer(ctx: RuntimeContext): Promise<Container> {
   })
 
   // use cases
-  const analyzeSession = new AnalyzeSessionUseCase(repo, new OpencodePriceProvider(() => ctx.model.list()))
+  const analyzeSession = new AnalyzeSessionUseCase(repo, prices)
   const listSessions = new ListSessionsUseCase(repo)
   const buildPatch = new BuildAgentsPatchUseCase(analyzeSession)
   const buildOverview = new BuildOverviewUseCase(repo, analyzeSession)
   const prompter = new OpencodeSessionPrompter((input) => ctx.session.prompt(input))
+
+  // Turns recorded before cost ingestion worked (or without a price) carry 0;
+  // price them once from today's registry so existing history stops showing $0.
+  const backfill = (async () => {
+    const missing = await repo.turnsMissingCost(5000)
+    let fixed = 0
+    for (const turn of missing) {
+      if (!turn.providerID || !turn.modelID) continue
+      const price = await prices.priceFor(turn.providerID, turn.modelID, promptSize(turn.tokens))
+      if (!price) continue
+      const cost = estimateCostUsd(turn.tokens, price)
+      if (cost > 0) {
+        await repo.updateTurnCost(turn.sessionID, turn.messageID, cost)
+        fixed++
+      }
+    }
+    if (fixed) log(`[tokentrail] estimated cost for ${fixed} turn(s) stored without one`)
+  })()
+  backfill.catch((err) => log(`[tokentrail] cost backfill failed: ${describe(err)}`))
 
   // presentation
   const controllers = [

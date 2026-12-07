@@ -28,7 +28,7 @@ describe("prompt mutations", () => {
       { sessionID: "s", messageID: "m2", cost: 0, tokens: { ...emptyTokens(), input: 9000, cacheRead: 1000 }, seq: 2, timeStarted: t0 + 60_000, timeEnded: t0 + 60_100 },
     ]
     const analysis = analyze(
-      { sessionID: "s" },
+      { sessionID: "s", timeCreated: t0 },
       turns,
       [],
       [],

@@ -10,6 +10,10 @@ function repoStub() {
   const repo: TraceRepository = {
     listSessions: async () => [],
     getTrace: async () => undefined,
+    getSession: async () => undefined,
+    getTurn: async () => undefined,
+    turnsMissingCost: async () => [],
+    updateTurnCost: async () => undefined,
     upsertSession: async () => undefined,
     setSessionDirectory: async () => undefined,
     upsertTurn: async () => undefined,

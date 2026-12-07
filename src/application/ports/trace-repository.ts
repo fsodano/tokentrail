@@ -9,12 +9,18 @@ export interface TraceRepository {
   // reads
   listSessions(): Promise<SessionSummary[]>
   getTrace(sessionID: string): Promise<SessionTrace | undefined>
+  getSession(sessionID: string): Promise<Session | undefined>
+  getTurn(sessionID: string, messageID: string): Promise<Turn | undefined>
+  /** Turns stored with zero cost despite tokens, oldest first: candidates for cost estimation. */
+  turnsMissingCost(limit: number): Promise<Turn[]>
 
   // writes (ingestion adapters)
   upsertSession(row: Session): Promise<void>
   /** Fill a session's project directory when `session.created` was missed (e.g. a plugin reload). */
   setSessionDirectory(sessionID: string, directory: string): Promise<void>
   upsertTurn(row: Turn): Promise<void>
+  /** Store an estimated cost for a turn recorded without one. */
+  updateTurnCost(sessionID: string, messageID: string, cost: number): Promise<void>
   recordFirstToken(sessionID: string, messageID: string, at: number): Promise<void>
   upsertToolCall(row: ToolCall): Promise<void>
   upsertCompaction(row: Compaction): Promise<void>

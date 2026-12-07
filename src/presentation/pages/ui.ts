@@ -115,6 +115,13 @@ export const UI_HTML = `<!doctype html>
   function ago(ts) { if (!ts) return ""; var s = Math.max(0, (Date.now() - ts) / 1000);
     if (s < 60) return Math.round(s) + "s ago"; if (s < 3600) return Math.round(s/60) + "m ago";
     if (s < 86400) return Math.round(s/3600) + "h ago"; return Math.round(s/86400) + "d ago"; }
+  /** Seconds from the session's start, or null when either side is unknown —
+   * never NaN. */
+  function offset(anchor, at) {
+    if (anchor == null || at == null) return null;
+    var dt = Math.round((at - anchor) / 1000);
+    return Number.isFinite(dt) && dt >= 0 ? dt : null;
+  }
   function toast(msg) { var t = $("toast"); t.textContent = msg; t.style.display = "block";
     setTimeout(function () { t.style.display = "none"; }, 3500); }
 
@@ -245,9 +252,9 @@ export const UI_HTML = `<!doctype html>
     if (!nudges.length) html += '<div class="sub">none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false)</div>';
     else {
       html += nudges.map(function (n) {
-        var dt = n.time - a.session.timeCreated;
+        var since = offset(a.session.timeCreated, n.time);
         return '<div class="smell ' + (n.removedAt ? 'medium' : 'high') + '" style="border-left-color:' + (n.removedAt ? 'var(--green)' : 'var(--amber)') + '">' +
-          '<div class="k">' + esc(n.kind) + ' · +' + Math.round(dt / 1000) + 's' + (n.removedAt ? ' · cleared' : ' · active') + '</div>' +
+          '<div class="k">' + esc(n.kind) + (since != null ? ' · +' + since + 's' : '') + (n.removedAt ? ' · cleared' : ' · active') + '</div>' +
           '<div class="det">' + esc(n.text) + '</div></div>';
       }).join("");
     }
@@ -257,8 +264,8 @@ export const UI_HTML = `<!doctype html>
     if (!muts.length) html += '<div class="sub">no instruction/config/model/mcp changes recorded in this session</div>';
     else {
       html += muts.slice(-12).map(function (m) {
-        var dt = m.time - a.session.timeCreated;
-        return '<div class="compaction" style="border-color:#155e75;color:var(--accent)">✎ ' + esc(m.kind) + (m.detail ? " · " + esc(m.detail) : "") + ' · +' + Math.round(dt / 1000) + 's</div>';
+        var since = offset(a.session.timeCreated, m.time);
+        return '<div class="compaction" style="border-color:#155e75;color:var(--accent)">✎ ' + esc(m.kind) + (m.detail ? " · " + esc(m.detail) : "") + (since != null ? ' · +' + since + 's' : '') + '</div>';
       }).join(" ");
     }
 
