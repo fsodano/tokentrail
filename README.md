@@ -34,7 +34,7 @@ shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative 
 
 **Subagent visibility** — background sessions arrive with `parentID`; they nest under the parent session in the UI, so parallel worktree/subagent spend never hides.
 
-**Closed loop (utopia, phase 2)** — live mid-session **nudges** (thrash / re-read / edit-loop thresholds inject a session instruction entry at the next step boundary, cleared at run end), **Context Blame** ("40% of the last N steps' input tokens trace back to shell (cat big.log)"), a **prompt-mutation timeline** correlated with Cache Cliffs, an **across-sessions** dashboard (recurring-trap clusters, model routing with conservative cheaper-tier flags, smell heatmap), and a **git ROI seed** (working-tree snapshot at run end).
+**Closed loop (utopia, phase 2)** — live mid-session **nudges** (thrash / re-read / edit-loop thresholds inject a session instruction entry at the next step boundary, cleared at run end), **Context Blame** ("40% of the last N steps' input tokens trace back to shell (cat big.log)"), a **prompt-mutation timeline** correlated with Cache Cliffs, an **across-sessions** dashboard (recurring-trap clusters, model routing that separates price from context, smell heatmap), and a **git ROI seed** (working-tree snapshot at run end).
 
 **Wasted Burn** — spend on steps a [revert](https://opencode.ai/docs) later rolled back is summed separately (revert committed → every step after that point was undone).
 
@@ -44,7 +44,7 @@ shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative 
 
 **Context Blame** (utopia pillar 1) — the UI attributes the last 9 steps' billed input to its origin ("40% of the last 7 steps' input tokens trace back to shell (cat big.log), first returned in Step 1"), and a prompt-mutation timeline (instructions/config/model/agent/MCP changes) lets Cache Cliff findings name the nearest mutation that likely broke caching.
 
-**Across sessions** (utopia pillars 2+3, across-session half) — the dashboard tab clusters recurring token traps across sessions ("thrash loop around `sh failing.sh`, 7 sessions"), aggregates observed spend per agent+model with conservative cheaper-tier flags, and renders a per-session smell heatmap.
+**Across sessions** (utopia pillars 2+3, across-session half) — the dashboard tab clusters recurring token traps across sessions ("thrash loop around `sh failing.sh`, 7 sessions"), aggregates observed spend per agent+model, and renders a per-session smell heatmap. The routing table decomposes cost per step into **context per step** and **price per token**, and gives each its own note, because a pairing that sends more context at the same price is not a pricing problem: "price per token is 3.1x this agent's cheapest paid tier" means the model is the expensive part, "cost here is driven by context (247,728 tokens per step against 108,178 typical), not by price" means the context is. Rows are grouped by the session's latest turn's agent and model.
 
 **`npx tokentrail`** — offline dark viewer for `~/.tokentrail/traces.db` when OpenCode isn't running.
 

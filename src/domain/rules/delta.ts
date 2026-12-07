@@ -39,6 +39,16 @@ export function computeDelta(
   for (const segment of segments) {
     const order = new Map<string, number>()
     segment.turns.forEach((t, i) => order.set(t.messageID, i))
+    // The segment carries the tool calls its own turns issued, so the
+    // waterfall can list them under the step that made them. A call whose
+    // message is not one of this segment's turns predates the visible
+    // history: it is skipped here, exactly as it is skipped in the delta
+    // math below.
+    segment.toolCalls = []
+    for (const turn of segment.turns) {
+      const calls = callsByMessage.get(turn.messageID)
+      if (calls) segment.toolCalls.push(...calls)
+    }
     for (const [messageID, calls] of callsByMessage) {
       const index = order.get(messageID)
       if (index === undefined) continue // call predates visible history; skip
