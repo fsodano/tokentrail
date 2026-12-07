@@ -6,7 +6,18 @@ import type { Session } from "./trace.ts"
 import type { ContextBlame } from "../rules/blame.ts"
 
 export const CONTEXT_BOMB_THRESHOLD = 8_000
-export const CONTEXT_BOMB_SEVERE = 30_000
+/**
+ * Severe context bombs are the ones that flood the prompt for the rest of the
+ * run: above this many estimated tokens the severity is "high".
+ *
+ * 15,000, not 30,000: stored tool output is truncated to 80,000 characters
+ * (`MAX_OUTPUT_CHARS` in `src/infrastructure/db/sqlite-trace-repository.ts`) and
+ * `estimateTokens()` counts 4 characters per token, so no detected output can
+ * exceed 20,000 estimated tokens. A 30,000-token bar could never be crossed,
+ * which made the "high" severity unreachable. At 15,000 the bar is reachable
+ * and most bombs still stay "medium".
+ */
+export const CONTEXT_BOMB_SEVERE = 15_000
 export const CACHE_CLIFF_DROP = 0.5
 export const CACHE_CLIFF_MIN_PROMPT = 2_000
 export const THRASH_MIN_CONSECUTIVE = 3

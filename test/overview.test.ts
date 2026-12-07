@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { clusterTraps, type SessionSmells } from "../src/domain/rules/traps.ts"
 import { routingTable } from "../src/domain/rules/routing.ts"
+import { BuildOverviewUseCase, OVERVIEW_SESSION_LIMIT } from "../src/application/use-cases/overview.ts"
+import type { AnalyzeSession } from "../src/application/use-cases/analyze-session.ts"
+import type { TraceRepository } from "../src/application/ports/trace-repository.ts"
 import type { SessionSummary, TokenUsage } from "../src/domain/entities/trace.ts"
 import type { TokenSmell } from "../src/domain/entities/smell.ts"
 
@@ -98,5 +101,31 @@ describe("routing table", () => {
     expect(cheap?.avgFirstTokenMs).toBe(600)
     // single-session agent is never flagged
     expect(rows.find((r) => r.agent === "review")?.priceNote).toBeUndefined()
+  })
+})
+
+describe("the overview window", () => {
+  test("the routing table sees only the sessions the overview analyzes", async () => {
+    // The overview slices listSessions() to OVERVIEW_SESSION_LIMIT before it
+    // analyzes anything, so the routing table runs on that same window and
+    // not on the full repository list.
+    const total = OVERVIEW_SESSION_LIMIT + 40
+    const summaries = Array.from({ length: total }, (_, i) =>
+      summary(`s${i}`, "build", `model-${i}`),
+    )
+    const repo = {
+      listSessions: async () => summaries,
+    } as unknown as TraceRepository
+    const analyzeSession = {
+      execute: async () => undefined,
+    } as unknown as AnalyzeSession
+
+    const overview = await new BuildOverviewUseCase(repo, analyzeSession).execute()
+    expect(overview.analyzedSessions).toBe(0)
+    // one row per model, and only for the sliced window
+    expect(overview.routing).toHaveLength(OVERVIEW_SESSION_LIMIT)
+    expect(overview.routing.map((r) => r.model)).not.toContain(`model-${OVERVIEW_SESSION_LIMIT}`)
+    // the session count per row is 1: the extra sessions were never seen
+    expect(overview.routing[0]?.sessions).toBe(1)
   })
 })

@@ -1,7 +1,7 @@
 // Live mid-session nudges. The engine observes the same event stream as the
 // ingestion adapter, runs the pure tracker from domain/rules/nudges, and
 // injects guidance as a session instruction entry — announced to the model at
-// the next step boundary, removed when the session goes idle.
+// the next step boundary, removed at the end of a run.
 
 import type { TraceRepository } from "../../application/ports/trace-repository.ts"
 import { createNudgeTracker, type NudgeTracker, type ToolObservation } from "../../domain/rules/nudges.ts"
