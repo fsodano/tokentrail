@@ -8,6 +8,7 @@
 // the page and the server cannot drift apart.
 
 import { UI_ROUTES } from "../links.ts"
+import { ISSUE_COPY } from "./issue-copy.ts"
 
 export const UI_HTML = `<!doctype html>
 <html lang="en">
@@ -115,11 +116,50 @@ export const UI_HTML = `<!doctype html>
   .note { display: block; font-family: inherit; font-size: 12px; margin-top: 2px; }
   .heat { display: flex; flex-wrap: wrap; gap: 4px; }
   .hcell { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); font-family: var(--mono);
-    font-size: 10.5px; color: var(--muted); text-decoration: none; max-width: 240px; }
+    font-size: 10.5px; color: var(--muted); text-decoration: none; max-width: 240px;
+    /* The cell is a pill: the label inside it is the link, the dots beside it
+       are the explainers. */
+    display: inline-flex; align-items: center; }
   .hcell .label { display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; vertical-align: bottom; }
   .hcell .d { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 5px; }
   .hcell .d.bomb { background: var(--red); } .hcell .d.thrash { background: var(--amber); } .hcell .d.cliff { background: var(--accent); }
+  .hcell-link { color: inherit; text-decoration: none; }
+  /* An explainer label is a real <button>, so the keyboard reaches it and a
+     screen reader announces it as a button. It looks like the text it
+     replaces, so the page does not turn into a field of buttons. */
+  .expl { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit;
+    text-align: inherit; cursor: help; }
+  .expl:hover { text-decoration: underline dotted var(--accent); }
+  .expl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  /* A heatmap dot is an explainer button: the dot itself stays the dot. */
+  .expl-dot { display: inline-block; line-height: 0; }
+  .expl-dot .d { margin-left: 5px; }
+  .expl-dot:hover { text-decoration: none; }
+  .expl-dot:hover .d { box-shadow: 0 0 0 2px var(--accent); }
+  /* The hover tip. It takes pointer events so the pointer can travel from
+     the label into the tip without the tip flickering away. */
+  #issue-tip { position: fixed; z-index: 40; max-width: 320px; background: var(--panel2);
+    border: 1px solid var(--accent); border-radius: 8px; padding: 7px 10px; font-size: 12.5px;
+    color: var(--text); box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+  /* The click panel. It is fixed and sized in viewport units, so it cannot
+     widen the page at 390px. */
+  #issue-panel { position: fixed; z-index: 50; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(560px, calc(100vw - 24px)); max-height: 78vh; overflow-y: auto; background: var(--panel);
+    border: 1px solid var(--accent); border-radius: 12px; padding: 14px 16px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.6); }
+  #issue-panel .ip-head { display: flex; align-items: flex-start; gap: 10px; }
+  #issue-panel .ip-label { flex: 1; font-family: var(--mono); font-size: 13px; color: var(--accent);
+    overflow-wrap: anywhere; }
+  #issue-panel .ip-close { background: none; border: 1px solid var(--border); color: var(--muted);
+    border-radius: 6px; padding: 2px 9px; cursor: pointer; font-size: 13px; line-height: 1.3; }
+  #issue-panel .ip-close:hover { color: var(--text); border-color: var(--accent); }
+  #issue-panel .ip-body { margin-top: 9px; font-size: 13px; overflow-wrap: anywhere; }
+  /* Screen-reader-only text: the tip of every key, so the explanation is
+     available without a pointer. */
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -141,12 +181,27 @@ export const UI_HTML = `<!doctype html>
 (function () {
   "use strict";
   var TT = window.TT || { session: "/session/", project: "/project/", overview: "/overview" };
+  // The issue-explainer copy, embedded as JSON because the page is one
+  // template string with an inline script and cannot import a module. The
+  // source of truth is docs/issue-explainer-copy.md; the test asserts that
+  // the sheet's copy map and this JSON parse to the same object.
+  var ISSUES = ${JSON.stringify(ISSUE_COPY)};
+  // Every key the page wires to a label. The three smell kinds are the
+  // smell titles and the heatmap dots; the rest are named outright. The
+  // proposed-metrics keys (rule_marker, cohort, first_observed) describe a
+  // dashboard that does not exist yet, so they are not on this page.
+  var ISSUE_KEYS = ["context_bomb", "thrash_loop", "cache_cliff", "tool_context_delta",
+    "polluter", "wasted_burn", "aux_compaction", "subagent", "trap_cluster",
+    "routing_price_note", "routing_context_note", "smell_heatmap", "context_blame",
+    "nudge", "mutation", "git_roi", "compaction", "session_state", "empty_state"];
   var state = { sessions: [], projects: [], selected: null, lastSession: null, data: null,
     timer: null, auto: false, view: "session", overview: null, project: null };
   // How many tool calls one step draws before the rest are counted. A thrash
   // loop can issue hundreds of calls in one step: the tail is reported as
   // "+N more", never dropped without a count.
   var TOOLS_PER_STEP = 20;
+  // How long the pointer has to rest on a label before the tip appears.
+  var TIP_DELAY_MS = 220;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
@@ -164,6 +219,178 @@ export const UI_HTML = `<!doctype html>
   }
   function toast(msg) { var t = $("toast"); t.textContent = msg; t.style.display = "block";
     setTimeout(function () { t.style.display = "none"; }, 3500); }
+
+  // -- issue explainer -------------------------------------------------------
+  // Every explainable label on the page is a real <button> with a
+  // data-issue key. Hovering it shows the short tip; clicking it opens the
+  // longer explanation in a panel. The panel closes with its button, with
+  // Escape, and with a click outside it. A phone has no hover, so the click
+  // is the primary path there.
+  //
+  // The markup is built by expl() below, so the page can be rendered from a
+  // plain template string and still carry the copy.
+
+  var tipEl = null, panelEl = null, tipTimer = null, tipTarget = null;
+  var tipOver = false, panelOpen = false, lastFocused = null;
+
+  /** The explainer button for a key, or the plain markup when the key has
+   * no copy (a smell kind the sheet does not cover, for example).
+   *
+   * The heading argument is what the panel is titled with. It defaults to the
+   * sheet's label, which is the canonical name of the concept; a label the
+   * page fills in (a routing note carries the observed ratio) passes the text
+   * the page actually shows instead. A sheet label that lists several
+   * variants (the empty states) takes the text of the one that was clicked:
+   * the panel is about that panel, not about the whole list. */
+  function expl(key, html, heading) {
+    if (!ISSUES[key]) return html;
+    var label = ISSUES[key].label;
+    var title = heading;
+    if (title == null) title = label.indexOf(" / ") === -1 ? label : html.replace(/<[^>]*>/g, "");
+    return '<button type="button" class="expl" data-issue="' + key + '" data-label="' +
+      esc(title).replace(/"/g, "&quot;") +
+      '" aria-haspopup="dialog" aria-describedby="issue-desc-' + key + '">' + html + '</button>';
+  }
+
+  function issueEl(node) {
+    var el = node && node.closest ? node.closest("[data-issue]") : null;
+    if (!el) return null;
+    return ISSUES[el.getAttribute("data-issue")] ? el : null;
+  }
+
+  function hideTip() {
+    if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+    tipTarget = null;
+    if (tipEl) tipEl.hidden = true;
+  }
+
+  function showTip(el, x, y) {
+    var entry = ISSUES[el.getAttribute("data-issue")];
+    if (!entry) return;
+    tipEl.textContent = entry.tooltip;
+    tipEl.hidden = false;
+    // Near the pointer, but kept inside the viewport: at 390px wide the tip
+    // must not push the page sideways.
+    var w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    var left = x + 14, top = y + 18;
+    if (left + w > window.innerWidth - 8) left = Math.max(8, x - w - 14);
+    if (top + h > window.innerHeight - 8) top = Math.max(8, y - h - 12);
+    tipEl.style.left = left + "px";
+    tipEl.style.top = top + "px";
+  }
+
+  function openPanel(el) {
+    var entry = ISSUES[el.getAttribute("data-issue")];
+    if (!entry) return;
+    hideTip();
+    // The panel is headed with the label the page shows. For a few keys the
+    // sheet's label is a template (a routing note fills in the observed
+    // ratio), so the button carries the visible text instead.
+    panelEl.querySelector(".ip-label").textContent =
+      el.getAttribute("data-label") || entry.label;
+    panelEl.querySelector(".ip-body").textContent = entry.explain;
+    panelEl.hidden = false;
+    panelOpen = true;
+    lastFocused = el;
+    panelEl.querySelector(".ip-close").focus();
+  }
+
+  function closePanel() {
+    if (!panelOpen) return;
+    panelOpen = false;
+    panelEl.hidden = true;
+    // Give the keyboard back to the label that opened the panel.
+    if (lastFocused && document.contains(lastFocused)) lastFocused.focus();
+    lastFocused = null;
+  }
+
+  function initExplainer() {
+    tipEl = document.createElement("div");
+    tipEl.id = "issue-tip";
+    tipEl.setAttribute("role", "tooltip");
+    tipEl.hidden = true;
+    document.body.appendChild(tipEl);
+
+    panelEl = document.createElement("div");
+    panelEl.id = "issue-panel";
+    panelEl.setAttribute("role", "dialog");
+    panelEl.setAttribute("aria-labelledby", "issue-panel-label");
+    panelEl.hidden = true;
+    panelEl.innerHTML = '<div class="ip-head"><span class="ip-label" id="issue-panel-label"></span>' +
+      '<button type="button" class="ip-close" aria-label="close explanation">×</button></div>' +
+      '<div class="ip-body"></div>';
+    document.body.appendChild(panelEl);
+
+    // The tip of every key, in screen-reader-only text: the explanation is
+    // then available to a keyboard user, who never gets a hover.
+    var sr = document.createElement("div");
+    sr.className = "sr";
+    Object.keys(ISSUES).forEach(function (key) {
+      var span = document.createElement("span");
+      span.id = "issue-desc-" + key;
+      span.textContent = ISSUES[key].tooltip;
+      sr.appendChild(span);
+    });
+    document.body.appendChild(sr);
+
+    panelEl.querySelector(".ip-close").onclick = function () { closePanel(); };
+
+    // Hover: the tip follows the pointer, but only after it rests on the
+    // label for a moment. The tip takes pointer events, so the pointer can
+    // travel from the label into the tip without the tip flickering away.
+    document.addEventListener("mouseover", function (e) {
+      var el = issueEl(e.target);
+      if (!el) { if (!tipOver) hideTip(); return; }
+      if (el === tipTarget) return;
+      hideTip();
+      tipTarget = el;
+      var x = e.clientX, y = e.clientY;
+      tipTimer = setTimeout(function () { tipTimer = null; showTip(el, x, y); }, TIP_DELAY_MS);
+    });
+    document.addEventListener("mouseout", function (e) {
+      var el = issueEl(e.target);
+      if (!el) return;
+      // The pointer left the label. It goes on to the tip, back into the
+      // label, or off the page: only the last one hides the tip.
+      var to = e.relatedTarget;
+      if (to && tipEl && (to === tipEl || tipEl.contains(to))) { tipOver = true; return; }
+      if (to && el.contains(to)) return;
+      if (to && issueEl(to) === el) return;
+      if (tipOver) return;
+      hideTip();
+    });
+    tipEl.addEventListener("mouseover", function () { tipOver = true; });
+    tipEl.addEventListener("mouseout", function (e) {
+      tipOver = false;
+      // Back into the label the tip belongs to? It stays.
+      var to = e.relatedTarget;
+      if (to && tipTarget && tipTarget.contains(to)) return;
+      hideTip();
+    });
+
+    // Click: the panel opens instead of the page navigating.
+    document.addEventListener("click", function (e) {
+      var el = issueEl(e.target);
+      if (el) {
+        e.preventDefault();
+        e.stopPropagation();
+        openPanel(el);
+        return;
+      }
+      if (panelOpen && !panelEl.contains(e.target)) closePanel();
+    });
+
+    // Escape closes the panel, or the tip when no panel is open.
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      if (panelOpen) { e.preventDefault(); closePanel(); }
+      else hideTip();
+    });
+
+    // The tip is anchored to the pointer: it goes away when the page moves.
+    window.addEventListener("scroll", hideTip, true);
+    window.addEventListener("resize", hideTip);
+  }
 
   function api(path, opts) { return fetch(path, opts).then(function (r) { return r.json(); }); }
 
@@ -205,7 +432,7 @@ export const UI_HTML = `<!doctype html>
     else {
       state.view = "session";
       renderSidebar();
-      $("main").innerHTML = '<div class="empty">no traces yet — run an opencode session with the plugin loaded</div>';
+      $("main").innerHTML = '<div class="empty">' + expl("empty_state", "no traces yet — run an opencode session with the plugin loaded") + '</div>';
     }
   }
 
@@ -248,7 +475,7 @@ export const UI_HTML = `<!doctype html>
   function renderSidebar() {
     var rows = sessionTree();
     if (!rows.length) {
-      $("sidebar").innerHTML = '<div class="empty">no traces yet — run an opencode session with the plugin loaded</div>';
+      $("sidebar").innerHTML = '<div class="empty">' + expl("empty_state", "no traces yet — run an opencode session with the plugin loaded") + '</div>';
       return;
     }
     $("sidebar").innerHTML = rows.map(function (r) {
@@ -326,48 +553,49 @@ export const UI_HTML = `<!doctype html>
       '<button class="ghost" data-copy="' + esc(a.session.sessionID) + '">copy session id</button>' +
       '<button class="ghost" data-copy-link="' + esc(state.data.url || "") + '">copy link</button>' +
       (state.data.project ? '<a class="link" href="' + esc(state.data.project.path) + '" data-project="' + esc(state.data.project.key) + '">project: ' + esc(state.data.project.name) + '</a>' : '') +
-      (a.session.parentID ? '<span class="tag">subagent of ' + esc(a.session.parentID.slice(0, 12)) + '…</span>' : '') +
+      (a.session.parentID ? '<span class="tag">' + expl("subagent", 'subagent of ' + esc(a.session.parentID.slice(0, 12)) + '…', 'subagent of ' + a.session.parentID.slice(0, 12) + '…') + '</span>' : '') +
       (t.revertedCost > 0 ? '<span class="tag" style="color:var(--red);border-color:#7f1d1d">contains reverted work</span>' : '') +
-      (state.data.vcsFiles ? '<span class="tag">git: ' + state.data.vcsFiles.count + ' file(s) touched at run end</span>' : '') +
+      (state.data.vcsFiles ? '<span class="tag">' + expl("git_roi", 'git: ' + state.data.vcsFiles.count + ' file(s) touched at run end', 'git: ' + state.data.vcsFiles.count + ' file(s) touched at run end') + '</span>' : '') +
       '</div>';
     html += '<div class="stats">' +
-      stat("session cost", fmt$(t.cost + t.auxCost + t.compactionCost), "") +
+      stat("session cost", fmt$(t.cost + t.auxCost + t.compactionCost), "", "aux_compaction") +
       stat("steps", t.steps, "") +
       stat("prompt in", fmt(t.input + t.cached), "") +
       stat("cached", cachedPct + "%", "") +
       stat("output", fmt(t.output), "") +
       stat("reasoning", fmt(t.reasoning), "") +
-      stat("aux + compaction", fmt$(t.auxCost + t.compactionCost), "") +
-      stat("wasted burn", t.revertedCost > 0 ? fmt$(t.revertedCost) : "—", t.revertedCost > 0 ? "warn" : "") +
+      stat("aux + compaction", fmt$(t.auxCost + t.compactionCost), "", "aux_compaction") +
+      stat("wasted burn", t.revertedCost > 0 ? fmt$(t.revertedCost) : "—", t.revertedCost > 0 ? "warn" : "", "wasted_burn") +
       '</div>';
 
     html += "<h2>Token Smells</h2>";
-    if (!a.smells.length) html += '<div class="sub">none detected — clean run</div>';
+    if (!a.smells.length) html += '<div class="sub">' + expl("empty_state", "none detected — clean run") + '</div>';
     a.smells.forEach(function (s, i) {
       html += '<div class="smell ' + s.severity + '"><button class="fix" data-smell="' + i + '">patch AGENTS.md</button>' +
         '<div class="k">' + esc(s.kind) + ' · ' + esc(s.severity) + '</div>' +
-        '<div class="ttl">' + esc(s.title) + '</div>' +
+        '<div class="ttl">' + expl(s.kind, esc(s.title)) + '</div>' +
         '<div class="det">' + esc(s.detail) + '</div></div>';
     });
 
-    html += "<h2>Top Context Polluters — tool output × turns it lingers</h2>";
+    html += "<h2>" + expl("tool_context_delta", "Top Context Polluters — tool output × turns it lingers") + "</h2>";
     var poll = a.delta.polluters.slice(0, 12);
-    if (!poll.length) html += '<div class="sub">no sizable tool outputs</div>';
+    if (!poll.length) html += '<div class="sub">' + expl("empty_state", "no sizable tool outputs") + '</div>';
     else {
       var max = poll[0].cumulativeTokens || 1;
       html += poll.map(function (d) {
         var pct = 100 * d.cumulativeTokens / max;
         var label = d.name + (d.inputSummary ? ": " + d.inputSummary : "");
+        var est = 'est ' + fmt(d.outputTokens) + ' tokens × ' + d.lingerTurns + ' later steps';
         return '<div class="bar-row">' +
-          '<div>' + esc(label.slice(0, 46)) + '<div class="sub">est ' + fmt(d.outputTokens) + ' tokens × ' + d.lingerTurns + ' later steps</div></div>' +
+          '<div>' + esc(label.slice(0, 46)) + '<div class="sub">' + expl("polluter", est, est) + '</div></div>' +
           '<div class="bar-track"><div class="bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div>' +
           '<div class="bar-num">' + fmt(d.cumulativeTokens) + ' tok' + (d.cumulativeCostUsd != null ? " · " + fmt$(d.cumulativeCostUsd) : '') + '</div></div>';
       }).join("");
     }
 
-    html += "<h2>Context Blame — last 9 steps</h2>";
+    html += "<h2>" + expl("context_blame", "Context Blame — last 9 steps") + "</h2>";
     var b = a.blame;
-    if (!b || !b.items.length) html += '<div class="sub">no carried tool outputs in the current window</div>';
+    if (!b || !b.items.length) html += '<div class="sub">' + expl("empty_state", "no carried tool outputs in the current window") + '</div>';
     else {
       if (b.headline) html += '<div class="smell medium" style="border-left-color:var(--accent)"><div class="ttl" style="color:var(--accent)">' + esc(b.headline) + '</div></div>';
       html += '<div class="bar-row" style="border-bottom:0"><div class="sub">origin (first seen step)</div><div></div><div class="bar-num">share of billed input</div></div>';
@@ -384,9 +612,9 @@ export const UI_HTML = `<!doctype html>
       html += '<div class="sub" style="margin-top:6px">window billed input: ' + fmt(b.totalBilled) + ' tokens · traceable (est): ' + fmt(b.attributedTotal) + ' (' + Math.round(100 * b.attributedShare) + '%)</div>';
     }
 
-    html += "<h2>Live Nudges</h2>";
+    html += "<h2>" + expl("nudge", "Live Nudges") + "</h2>";
     var nudges = (state.data.nudges || []);
-    if (!nudges.length) html += '<div class="sub">none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false)</div>';
+    if (!nudges.length) html += '<div class="sub">' + expl("empty_state", "none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false)") + '</div>';
     else {
       html += nudges.map(function (n) {
         var since = offset(a.session.timeCreated, n.time);
@@ -396,9 +624,9 @@ export const UI_HTML = `<!doctype html>
       }).join("");
     }
 
-    html += "<h2>Prompt Mutations</h2>";
+    html += "<h2>" + expl("mutation", "Prompt Mutations") + "</h2>";
     var muts = (state.data.mutations || []);
-    if (!muts.length) html += '<div class="sub">no instruction/config/model/mcp changes recorded in this session</div>';
+    if (!muts.length) html += '<div class="sub">' + expl("empty_state", "no instruction/config/model/mcp changes recorded in this session") + '</div>';
     else {
       html += muts.slice(-12).map(function (m) {
         var since = offset(a.session.timeCreated, m.time);
@@ -470,18 +698,21 @@ export const UI_HTML = `<!doctype html>
     wireLinks();
   }
 
-  function stat(l, v, cls) { return '<div class="stat ' + cls + '"><div class="l">' + esc(l) + '</div><div class="v">' + esc(v) + '</div></div>'; }
+  function stat(l, v, cls, key) {
+    var label = key ? expl(key, esc(l), esc(l)) : esc(l);
+    return '<div class="stat ' + cls + '"><div class="l">' + label + '</div><div class="v">' + esc(v) + '</div></div>';
+  }
 
   function waterfall(a) {
     var segs = a.delta.segments || [];
-    if (!segs.length) return '<div class="sub">no steps recorded</div>';
+    if (!segs.length) return '<div class="sub">' + expl("empty_state", "no steps recorded") + '</div>';
     // Built once per render: rebuilding it inside the per-turn loop made the
     // render O(turns x tools x deltas).
     var deltas = {};
     (a.delta.deltas || []).forEach(function (d) { deltas[d.toolID] = d; });
     var html = "";
     segs.forEach(function (seg, si) {
-      if (si > 0) html += '<div class="compaction">⇠ compaction — history rewritten, delta resets here</div>';
+      if (si > 0) html += '<div class="compaction">' + expl("compaction", "⇠ compaction — history rewritten, delta resets here") + '</div>';
       html += '<div class="tablewrap"><table class="wf"><thead><tr><th>step</th><th>model</th><th>in (cached)</th><th>out</th><th>reason</th><th>cost</th><th>finish</th><th>ttft</th></tr></thead><tbody>';
       var toolsByMsg = {};
       (seg.toolCalls || []).forEach(function (c) { (toolsByMsg[c.messageID] = toolsByMsg[c.messageID] || []).push(c); });
@@ -588,34 +819,36 @@ export const UI_HTML = `<!doctype html>
     var html = '<h2 style="margin-top:4px">Across Sessions</h2>';
     html += '<div class="stats">' +
       stat("sessions analyzed", o.analyzedSessions, "") +
-      stat("trap clusters", o.traps.length, "") +
+      stat("trap clusters", o.traps.length, "", "trap_cluster") +
       stat("routing rows with a note", o.routing.filter(function (r) { return r.priceNote || r.contextNote; }).length,
         o.routing.some(function (r) { return r.priceNote || r.contextNote; }) ? "warn" : "") +
       '</div>';
 
-    html += "<h2>Recurring Token Traps — same expensive habit, many sessions</h2>";
-    if (!o.traps.length) html += '<div class="sub">no repeated habits yet</div>';
+    html += "<h2>" + expl("trap_cluster", "Recurring Token Traps — same expensive habit, many sessions") + "</h2>";
+    if (!o.traps.length) html += '<div class="sub">' + expl("empty_state", "no repeated habits yet") + '</div>';
     else {
       html += '<div class="tablewrap"><table class="gridt"><tr><th>kind</th><th>signature</th><th>sessions</th><th>times</th><th>worst example</th></tr>' +
         o.traps.map(function (t) {
           var worst = t.worstExample || "";
           // Truncated by the CSS, with the full text in the title attribute:
           // slicing the string here cut words in half.
-          return '<tr><td class="soft">' + esc(t.kind) + '</td><td class="wrap">' + esc(t.signature) + '</td>' +
+          return '<tr><td class="soft">' + expl("trap_cluster", esc(t.kind)) + '</td><td class="wrap">' + esc(t.signature) + '</td>' +
             '<td>' + t.sessions.length + '</td><td>' + t.occurrences + '</td>' +
             '<td class="soft wrap" title="' + esc(worst) + '">' + esc(worst) + '</td></tr>';
         }).join("") + "</table></div>";
     }
 
     html += "<h2>Model Routing — observed spend per agent + model</h2>";
-    if (!o.routing.length) html += '<div class="sub">no data</div>';
+    if (!o.routing.length) html += '<div class="sub">' + expl("empty_state", "no data") + '</div>';
     else {
       html += '<div class="sub">Cost per step is context size × price per token. A note names which of the two is driving the spend. Rows are grouped by the session’s latest turn’s agent and model.</div>';
-      html += '<div class="tablewrap"><table class="gridt"><tr><th>agent</th><th>model</th><th>sessions</th><th>steps</th><th>cost</th><th>$/step</th><th>ctx/step</th><th>$/M tok</th><th>ttft</th><th>success</th></tr>' +
+      html += '<div class="tablewrap"><table class="gridt"><tr><th>agent</th><th>model</th><th>sessions</th><th>steps</th><th>cost</th><th>$/step</th><th>ctx/step</th><th>$/M tok</th><th>ttft</th><th>' + expl("session_state", "success") + '</th></tr>' +
         o.routing.map(function (r) {
           var notes = "";
-          if (r.priceNote) notes += '<span class="note">▲ ' + esc(r.priceNote) + '</span>';
-          if (r.contextNote) notes += '<span class="note">▲ ' + esc(r.contextNote) + '</span>';
+          // The ▲ belongs to the note, so it goes inside the explainer: the
+          // panel then heads itself with the whole note, as the page shows it.
+          if (r.priceNote) notes += '<span class="note">' + expl("routing_price_note", "▲ " + esc(r.priceNote), "▲ " + r.priceNote) + '</span>';
+          if (r.contextNote) notes += '<span class="note">' + expl("routing_context_note", "▲ " + esc(r.contextNote), "▲ " + r.contextNote) + '</span>';
           var cls = r.priceNote ? "note-price" : (r.contextNote ? "note-context" : "");
           return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="soft">' + esc(r.agent) + '</td><td>' + esc(r.model) + '</td>' +
             '<td>' + r.sessions + '</td><td>' + r.steps + '</td><td>' + fmt$(r.cost) + '</td><td>' + fmt$(r.costPerStep) + '</td>' +
@@ -624,25 +857,34 @@ export const UI_HTML = `<!doctype html>
             '<td>' + (r.avgFirstTokenMs != null ? (r.avgFirstTokenMs / 1000).toFixed(1) + "s" : "—") + '</td>' +
             // No settled outcome anywhere in the group means "not finished
             // yet", not "always failed".
-            '<td>' + (r.successRate != null ? Math.round(100 * r.successRate) + '%' : "—") + '</td></tr>' +
+            '<td>' + expl("session_state", r.successRate != null ? Math.round(100 * r.successRate) + '%' : "—") + '</td></tr>' +
             (notes ? '<tr class="' + cls + '"><td colspan="10" style="font-family:inherit">' + notes + '</td></tr>' : '');
         }).join("") + "</table></div>";
     }
 
-    html += "<h2>Smell Heatmap — recent sessions</h2>";
+    html += "<h2>" + expl("smell_heatmap", "Smell Heatmap — recent sessions") + "</h2>";
     html += '<div class="heat">' + o.sessions.slice(0, 24).map(function (s) {
       var dots = (s.smellKinds || []).map(function (k) {
         var cls = k === "context_bomb" ? "bomb" : k === "thrash_loop" ? "thrash" : "cliff";
-        return '<span class="d ' + cls + '"></span>';
+        // Each dot is one smell kind: hovering it explains that kind, and
+        // clicking it opens the same explanation. The dot is a button, so it
+        // sits beside the link instead of inside it.
+        return '<button type="button" class="expl expl-dot" data-issue="' + k + '" data-label="' + esc(k) + '" ' +
+          'aria-haspopup="dialog" aria-describedby="issue-desc-' + k + '" aria-label="' + esc(k) + '">' +
+          '<span class="d ' + cls + '"></span></button>';
       }).join("");
       var label = s.title || s.sessionID.slice(0, 10);
       // Truncated by the CSS, with the full text in the title attribute.
-      return '<a class="hcell" href="' + esc(s.path) + '" data-sid="' + esc(s.sessionID) + '" title="' + esc(label) + '">' +
-        '<span class="label">' + esc(label) + '</span>' + dots + '</a>';
+      return '<span class="hcell"><a class="hcell-link" href="' + esc(s.path) + '" data-sid="' + esc(s.sessionID) + '" title="' + esc(label) + '">' +
+        '<span class="label">' + esc(label) + '</span></a>' + dots + '</span>';
     }).join("") + '</div>';
     $("main").innerHTML = html;
     wireLinks();
   }
+
+  // The explainer needs its tip, panel and description elements before the
+  // first render, because the rendered labels are the ones it listens to.
+  initExplainer();
 
   // The first load decides what the path shows. When the session list cannot
   // be fetched, say so in the main pane instead of leaving it on "select a
