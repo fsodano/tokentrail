@@ -4,6 +4,7 @@ import type { ListSessions } from "../../application/use-cases/list-sessions.ts"
 
 export type SessionsResponse = {
   sessions: Awaited<ReturnType<ListSessions["execute"]>>
+  /** `version` is the host OpenCode build, not tokentrail's own package version. */
   server: { version: string; port: number; dbPath: string }
 }
 
