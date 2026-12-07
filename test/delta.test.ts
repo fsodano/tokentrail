@@ -75,3 +75,55 @@ describe("Tool Context Delta", () => {
     expect(delta.polluters.some((d) => d.toolID === "t3")).toBe(false)
   })
 })
+
+describe("segment tool calls", () => {
+  test("a segment carries the tool calls its visible turns issued", () => {
+    const turns = [turn("m1", { seq: 1 }), turn("m2", { seq: 2 }), turn("m3", { seq: 3 })]
+    const calls = [
+      toolCall("t1", "m1", "a".repeat(400)),
+      toolCall("t2", "m2", "b".repeat(400)),
+      toolCall("t3", "m2", "c".repeat(400)),
+    ]
+    const delta = computeDelta(turns, calls, [])
+    const segment = delta.segments[0]
+    expect(segment?.toolCalls.map((c) => c.toolID)).toEqual(["t1", "t2", "t3"])
+  })
+
+  test("a call whose message is not one of the segment's turns is skipped", () => {
+    const turns = [turn("m1", { seq: 1 }), turn("m2", { seq: 2 })]
+    // m0 predates the visible history
+    const calls = [toolCall("t0", "m0", "x".repeat(400)), toolCall("t1", "m1", "y".repeat(400))]
+    const delta = computeDelta(turns, calls, [])
+    const segment = delta.segments[0]
+    expect(segment?.toolCalls.map((c) => c.toolID)).toEqual(["t1"])
+    expect(segment?.toolCalls.some((c) => c.toolID === "t0")).toBe(false)
+    // and the skipped call contributes no delta either
+    expect(delta.deltas.some((d) => d.toolID === "t0")).toBe(false)
+  })
+
+  test("each segment keeps only the calls of the turns inside it", () => {
+    const turns = [turn("m1", { seq: 1 }), turn("m2", { seq: 2 }), turn("m3", { seq: 3 }), turn("m4", { seq: 4 })]
+    const compactions: Compaction[] = [{ sessionID: "s1", eventID: "c1", seq: 3, timeEnded: 1 }]
+    const calls = [
+      toolCall("t1", "m1", "a".repeat(400)),
+      toolCall("t2", "m3", "b".repeat(400)),
+      toolCall("t3", "m4", "c".repeat(400)),
+    ]
+    const delta = computeDelta(turns, calls, compactions)
+    // the compaction at seq 3 splits the turns into [m1,m2,m3] and [m4]
+    expect(delta.segments).toHaveLength(2)
+    expect(delta.segments[0]?.turns.map((t) => t.messageID)).toEqual(["m1", "m2", "m3"])
+    expect(delta.segments[0]?.toolCalls.map((c) => c.toolID)).toEqual(["t1", "t2"])
+    expect(delta.segments[1]?.turns.map((t) => t.messageID)).toEqual(["m4"])
+    expect(delta.segments[1]?.toolCalls.map((c) => c.toolID)).toEqual(["t3"])
+  })
+
+  test("a call with no output still reaches the segment: the waterfall shows it", () => {
+    const turns = [turn("m1", { seq: 1 })]
+    const calls = [toolCall("t1", "m1", "", { status: "failed" })]
+    const delta = computeDelta(turns, calls, [])
+    expect(delta.segments[0]?.toolCalls.map((c) => c.toolID)).toEqual(["t1"])
+    // no output means nothing to re-bill, so no delta
+    expect(delta.deltas).toHaveLength(0)
+  })
+})

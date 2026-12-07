@@ -75,22 +75,28 @@ function summary(sessionID: string, agent: string, model: string, over: Partial<
 }
 
 describe("routing table", () => {
-  test("aggregates per agent+model and flags expensive outliers (>3x cheapest tier)", () => {
+  test("aggregates per agent+model and explains price and context separately", () => {
     const rows = routingTable([
-      summary("s1", "build", "cheap", { steps: 10, cost: 0.01, avgFirstTokenMs: 500 }),
-      summary("s2", "build", "cheap", { steps: 10, cost: 0.01, avgFirstTokenMs: 700 }),
-      summary("s3", "build", "premium", { steps: 10, cost: 0.3, avgFirstTokenMs: 2000, outcome: "succeeded" }),
-      summary("s4", "build", "premium", { steps: 10, cost: 0.3, avgFirstTokenMs: 2200 }),
+      // "cheap": $0.01 per 100k tokens ($0.10 per million), 10k tokens/step
+      summary("s1", "build", "cheap", { steps: 10, cost: 0.001, input: 100_000, cached: 0, avgFirstTokenMs: 500 }),
+      summary("s2", "build", "cheap", { steps: 10, cost: 0.001, input: 100_000, cached: 0, avgFirstTokenMs: 700 }),
+      // "premium": the same price per token, 10x the context per step
+      summary("s3", "build", "premium", { steps: 10, cost: 0.01, input: 1_000_000, cached: 0, avgFirstTokenMs: 2000, outcome: "succeeded" }),
+      summary("s4", "build", "premium", { steps: 10, cost: 0.01, input: 1_000_000, cached: 0, avgFirstTokenMs: 2200 }),
       summary("s5", "review", "premium", { steps: 2, cost: 0.001 }),
     ])
     const premium = rows.find((r) => r.model === "premium" && r.agent === "build")
     expect(premium?.sessions).toBe(2)
-    expect(premium?.costPerStep).toBeCloseTo(0.03, 6)
-    expect(premium?.flag).toContain("cheaper tier")
+    expect(premium?.costPerStep).toBeCloseTo(0.001, 6)
+    // same price per token as "cheap", so no price note; 10x the context per
+    // step, so the context note names the real cause
+    expect(premium?.priceNote).toBeUndefined()
+    expect(premium?.contextNote).toContain("driven by context")
     const cheap = rows.find((r) => r.model === "cheap")
-    expect(cheap?.flag).toBeUndefined()
+    expect(cheap?.priceNote).toBeUndefined()
+    expect(cheap?.contextNote).toBeUndefined()
     expect(cheap?.avgFirstTokenMs).toBe(600)
     // single-session agent is never flagged
-    expect(rows.find((r) => r.agent === "review")?.flag).toBeUndefined()
+    expect(rows.find((r) => r.agent === "review")?.priceNote).toBeUndefined()
   })
 })

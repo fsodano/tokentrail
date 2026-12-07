@@ -22,26 +22,40 @@ export const UI_HTML = `<!doctype html>
     --amber: #fbbf24; --green: #34d399; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; }
+  /* The header's height changes with the content (the db path wraps), so the
+     app takes the space the header leaves instead of guessing at 44px. */
   body { margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
   a { color: var(--accent); text-decoration: none; }
   header { display: flex; align-items: center; gap: 16px; padding: 10px 16px;
-    border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+    border-bottom: 1px solid var(--border); background: var(--panel); position: sticky; top: 0; z-index: 5;
+    flex-wrap: wrap; }
   header h1 { font-size: 15px; margin: 0; letter-spacing: .5px; }
-  header .meta { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+  header .meta { color: var(--muted); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
   header .spacer { flex: 1; }
   button.ghost { background: none; border: 1px solid var(--border); color: var(--muted);
     border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
   button.ghost:hover { color: var(--text); border-color: var(--accent); }
-  #app { display: grid; grid-template-columns: 300px 1fr; height: calc(100vh - 44px); }
-  #sidebar { border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; }
+  /* minmax(0, 1fr): a grid item's default min-width is auto, so the wide
+     tables would push the column wider than the viewport. */
+  #app { display: grid; grid-template-columns: 300px minmax(0, 1fr); flex: 1; min-height: 0; }
+  #sidebar { border-right: 1px solid var(--border); overflow-y: auto; padding: 8px; min-width: 0; }
   .srow { padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 2px; }
   .srow:hover { background: var(--panel2); }
   .srow.active { background: var(--panel2); outline: 1px solid var(--border); }
   .srow .t { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .srow .d { color: var(--muted); font-family: var(--mono); font-size: 11px; margin-top: 2px; }
   .srow.child { margin-left: 18px; border-left: 2px solid var(--border); padding-left: 12px; }
-  #main { overflow-y: auto; padding: 16px 22px 60px; }
+  #main { overflow-y: auto; padding: 16px 22px 60px; min-width: 0; }
+  /* Below 760px the two columns cannot coexist: the sidebar stacks above the
+     content instead of squeezing the main pane into a sliver. */
+  @media (max-width: 760px) {
+    #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    #sidebar { border-right: none; border-bottom: 1px solid var(--border); max-height: 40vh; }
+    #main { padding: 12px 12px 40px; }
+    header { gap: 8px; padding: 8px 10px; }
+  }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 16px; }
   .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
   .stat .l { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
@@ -58,12 +72,14 @@ export const UI_HTML = `<!doctype html>
   .fix { float: right; background: var(--accent); color: #04222a; border: 0; font-weight: 600;
     border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
   .fix:hover { filter: brightness(1.1); }
-  .bar-row { display: grid; grid-template-columns: 300px 1fr 130px; gap: 10px; align-items: center;
+  .bar-row { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr) 130px; gap: 10px; align-items: center;
     padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
   .bar-track { height: 12px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
   .bar-fill { height: 100%; background: linear-gradient(90deg, #f87171, #fbbf24); border-radius: 4px; }
   .bar-num { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; }
   .sub { color: var(--muted); font-size: 12px; }
+  /* A wide table scrolls inside its own box instead of widening the document. */
+  .tablewrap { overflow-x: auto; max-width: 100%; }
   table.wf { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
   table.wf th { color: var(--muted); text-align: right; font-weight: 500; padding: 6px 8px;
     border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); }
@@ -72,6 +88,9 @@ export const UI_HTML = `<!doctype html>
   table.wf td.left { text-align: left; }
   table.wf tr.tool td { color: var(--muted); font-size: 11.5px; padding-left: 28px; }
   table.wf tr.tool td.dim { color: #64748b; }
+  /* A tool's arguments are one long token: let it wrap instead of stretching
+     the table past the viewport. */
+  table.wf td.sig { white-space: normal; overflow-wrap: anywhere; max-width: 420px; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
   .dot.ok { background: var(--green); } .dot.err { background: var(--red); } .dot.run { background: var(--amber); }
   .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10.5px;
@@ -89,10 +108,16 @@ export const UI_HTML = `<!doctype html>
   table.gridt th { color: var(--muted); text-align: left; font-weight: 500; padding: 6px 10px; border-bottom: 1px solid var(--border); }
   table.gridt td { padding: 6px 10px; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; }
   table.gridt td.soft { color: var(--muted); }
-  table.gridt tr.flag td { color: var(--amber); }
+  /* A long signature wraps instead of cutting the table off. */
+  table.gridt td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
+  table.gridt tr.note-price td { color: var(--amber); }
+  table.gridt tr.note-context td { color: var(--accent); }
+  .note { display: block; font-family: inherit; font-size: 12px; margin-top: 2px; }
   .heat { display: flex; flex-wrap: wrap; gap: 4px; }
   .hcell { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); font-family: var(--mono);
-    font-size: 10.5px; color: var(--muted); text-decoration: none; }
+    font-size: 10.5px; color: var(--muted); text-decoration: none; max-width: 240px; }
+  .hcell .label { display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; vertical-align: bottom; }
   .hcell .d { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 5px; }
   .hcell .d.bomb { background: var(--red); } .hcell .d.thrash { background: var(--amber); } .hcell .d.cliff { background: var(--accent); }
 </style>
@@ -118,6 +143,10 @@ export const UI_HTML = `<!doctype html>
   var TT = window.TT || { session: "/session/", project: "/project/", overview: "/overview" };
   var state = { sessions: [], projects: [], selected: null, lastSession: null, data: null,
     timer: null, auto: false, view: "session", overview: null, project: null };
+  // How many tool calls one step draws before the rest are counted. A thrash
+  // loop can issue hundreds of calls in one step: the tail is reported as
+  // "+N more", never dropped without a count.
+  var TOOLS_PER_STEP = 20;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
@@ -185,6 +214,12 @@ export const UI_HTML = `<!doctype html>
       state.sessions = d.sessions || [];
       $("meta").textContent = "OpenCode v" + (d.server ? d.server.version : "?") + " · " + (d.server ? d.server.dbPath : "") + " · :" + (d.server ? d.server.port : "?");
       renderSidebar();
+    }).catch(function (err) {
+      // Without this the sidebar stays on "loading…" forever after a failed
+      // fetch. The error replaces the sidebar's contents; the failure is
+      // passed on so the caller can react too.
+      $("sidebar").innerHTML = '<div class="empty">could not load sessions: ' + esc(err && err.message ? err.message : String(err)) + '</div>';
+      throw err;
     });
   }
 
@@ -244,7 +279,9 @@ export const UI_HTML = `<!doctype html>
       if (d && d.error) { $("main").innerHTML = '<div class="empty">' + esc(d.error) + '</div>'; return; }
       state.data = d;
       renderMain();
-    }).catch(function () { $("main").innerHTML = '<div class="empty">failed to load</div>'; });
+    }).catch(function (err) {
+      $("main").innerHTML = '<div class="empty">could not load session: ' + esc(err && err.message ? err.message : String(err)) + '</div>';
+    });
     if (opts.history !== false) navigate(sessionPath(id), opts.replace === true);
   }
 
@@ -422,12 +459,12 @@ export const UI_HTML = `<!doctype html>
     var rows = state.sessions.filter(function (s) { return s.project && s.project.key === p.key; });
     if (!rows.length) html += '<div class="sub">no sessions in this project yet</div>';
     else {
-      html += '<table class="gridt"><tr><th>session</th><th>cost</th><th>steps</th><th>last activity</th></tr>' +
+      html += '<div class="tablewrap"><table class="gridt"><tr><th>session</th><th>cost</th><th>steps</th><th>last activity</th></tr>' +
         rows.map(function (s) {
           var label = s.title || s.sessionID.slice(0, 18);
           return '<tr><td><a href="' + esc(s.path) + '" data-sid="' + esc(s.sessionID) + '">' + esc(label) + '</a></td>' +
             '<td>' + fmt$(s.cost) + '</td><td>' + s.steps + '</td><td>' + ago(s.lastActivity) + '</td></tr>';
-        }).join("") + "</table>";
+        }).join("") + "</table></div>";
     }
     $("main").innerHTML = html;
     wireLinks();
@@ -438,13 +475,16 @@ export const UI_HTML = `<!doctype html>
   function waterfall(a) {
     var segs = a.delta.segments || [];
     if (!segs.length) return '<div class="sub">no steps recorded</div>';
+    // Built once per render: rebuilding it inside the per-turn loop made the
+    // render O(turns x tools x deltas).
+    var deltas = {};
+    (a.delta.deltas || []).forEach(function (d) { deltas[d.toolID] = d; });
     var html = "";
     segs.forEach(function (seg, si) {
-      var marks = (state.data.compactions || []).filter(function (c) { return si === segs.length - 1 || true; });
       if (si > 0) html += '<div class="compaction">⇠ compaction — history rewritten, delta resets here</div>';
-      html += '<table class="wf"><thead><tr><th>step</th><th>model</th><th>in (cached)</th><th>out</th><th>reason</th><th>cost</th><th>finish</th><th>ttft</th></tr></thead><tbody>';
+      html += '<div class="tablewrap"><table class="wf"><thead><tr><th>step</th><th>model</th><th>in (cached)</th><th>out</th><th>reason</th><th>cost</th><th>finish</th><th>ttft</th></tr></thead><tbody>';
       var toolsByMsg = {};
-      seg.toolCalls.forEach(function (c) { (toolsByMsg[c.messageID] = toolsByMsg[c.messageID] || []).push(c); });
+      (seg.toolCalls || []).forEach(function (c) { (toolsByMsg[c.messageID] = toolsByMsg[c.messageID] || []).push(c); });
       seg.turns.forEach(function (turn, i) {
         var label = a.session.parentID ? turn.agent || "?" : String(i + 1);
         html += '<tr><td class="left">#' + esc(label) + '</td><td class="left">' + esc((turn.modelID || "?").slice(0, 24)) + '</td>' +
@@ -455,18 +495,23 @@ export const UI_HTML = `<!doctype html>
           '<td>' + (turn.firstTokenLatencyMs != null ? (turn.firstTokenLatencyMs / 1000).toFixed(1) + "s" : "—") + '</td></tr>';
         if (turn.error) html += '<tr class="tool"><td class="left dim" colspan="8">⨯ ' + esc(turn.error.slice(0, 160)) + '</td></tr>';
         var tools = toolsByMsg[turn.messageID] || [];
-        var deltas = {};
-        a.delta.deltas.forEach(function (d) { deltas[d.toolID] = d; });
-        tools.forEach(function (c) {
+        // A step can issue hundreds of tool calls. The first ones are drawn;
+        // the rest are counted, never dropped silently.
+        var shown = tools.slice(0, TOOLS_PER_STEP);
+        shown.forEach(function (c) {
           var d = deltas[c.toolID];
           var est = d ? fmt(d.outputTokens) : "";
           var cum = d ? fmt(d.cumulativeTokens) + " tok" + (d.cumulativeCostUsd != null ? " · " + fmt$(d.cumulativeCostUsd) : "") + " over " + d.lingerTurns + " turns" : "";
-          html += '<tr class="tool"><td class="left"><span class="dot ' + (c.status === "success" ? "ok" : c.status === "failed" ? "err" : "run") + '"></span>' + esc(c.name) +
-            ' <span class="dim">' + esc((c.inputSummary || "").slice(0, 64)) + '</span></td>' +
+          html += '<tr class="tool"><td class="left sig"><span class="dot ' + (c.status === "success" ? "ok" : c.status === "failed" ? "err" : "run") + '"></span>' + esc(c.name) +
+            ' <span class="dim">' + esc(c.inputSummary || "") + '</span></td>' +
             '<td class="dim">est out: ' + est + '</td><td colspan="4" class="dim">' + esc(cum) + '</td><td colspan="2"></td></tr>';
         });
+        var hidden = tools.length - shown.length;
+        if (hidden > 0) {
+          html += '<tr class="tool"><td class="left dim" colspan="8">+ ' + fmt(hidden) + ' more tool call' + (hidden === 1 ? "" : "s") + ' in this step</td></tr>';
+        }
       });
-      html += "</tbody></table>";
+      html += "</tbody></table></div>";
     });
     return html;
   }
@@ -494,7 +539,11 @@ export const UI_HTML = `<!doctype html>
     if (state.selected) select(state.selected, { history: false });
   }
 
-  $("refresh").onclick = function () { loadSessions().then(refreshCurrent); };
+  $("refresh").onclick = function () {
+    loadSessions().then(refreshCurrent).catch(function () {
+      // loadSessions already showed the error in the sidebar.
+    });
+  };
   $("viewbtn").onclick = function () {
     if (state.view === "overview") {
       var id = state.lastSession || (state.sessions[0] && state.sessions[0].sessionID);
@@ -514,7 +563,10 @@ export const UI_HTML = `<!doctype html>
     $("autoref").textContent = "auto 5s: " + (state.auto ? "on" : "off");
     if (state.timer) clearInterval(state.timer);
     if (state.auto) state.timer = setInterval(function () {
-      loadSessions().then(refreshCurrent);
+      loadSessions().then(refreshCurrent).catch(function () {
+        // loadSessions already showed the error in the sidebar; the next
+        // tick tries again.
+      });
     }, 5000);
   };
 
@@ -524,7 +576,10 @@ export const UI_HTML = `<!doctype html>
 
   function loadOverview() {
     $("main").innerHTML = '<div class="empty">analyzing sessions…</div>';
-    api("/api/overview").then(function (d) { state.overview = d; renderOverview(); });
+    api("/api/overview").then(function (d) { state.overview = d; renderOverview(); }).catch(function (err) {
+      // The placeholder used to stay forever after a failed fetch.
+      $("main").innerHTML = '<div class="empty">could not analyze sessions: ' + esc(err && err.message ? err.message : String(err)) + '</div>';
+    });
   }
 
   function renderOverview() {
@@ -534,31 +589,44 @@ export const UI_HTML = `<!doctype html>
     html += '<div class="stats">' +
       stat("sessions analyzed", o.analyzedSessions, "") +
       stat("trap clusters", o.traps.length, "") +
-      stat("flagged routing rows", o.routing.filter(function (r) { return r.flag; }).length, o.routing.some(function (r) { return r.flag; }) ? "warn" : "") +
+      stat("routing rows with a note", o.routing.filter(function (r) { return r.priceNote || r.contextNote; }).length,
+        o.routing.some(function (r) { return r.priceNote || r.contextNote; }) ? "warn" : "") +
       '</div>';
 
     html += "<h2>Recurring Token Traps — same expensive habit, many sessions</h2>";
     if (!o.traps.length) html += '<div class="sub">no repeated habits yet</div>';
     else {
-      html += '<table class="gridt"><tr><th>kind</th><th>signature</th><th>sessions</th><th>times</th><th>worst example</th></tr>' +
+      html += '<div class="tablewrap"><table class="gridt"><tr><th>kind</th><th>signature</th><th>sessions</th><th>times</th><th>worst example</th></tr>' +
         o.traps.map(function (t) {
-          return '<tr><td class="soft">' + esc(t.kind) + '</td><td>' + esc(t.signature) + '</td>' +
+          var worst = t.worstExample || "";
+          // Truncated by the CSS, with the full text in the title attribute:
+          // slicing the string here cut words in half.
+          return '<tr><td class="soft">' + esc(t.kind) + '</td><td class="wrap">' + esc(t.signature) + '</td>' +
             '<td>' + t.sessions.length + '</td><td>' + t.occurrences + '</td>' +
-            '<td class="soft">' + esc((t.worstExample || "").slice(0, 70)) + '</td></tr>';
-        }).join("") + "</table>";
+            '<td class="soft wrap" title="' + esc(worst) + '">' + esc(worst) + '</td></tr>';
+        }).join("") + "</table></div>";
     }
 
     html += "<h2>Model Routing — observed spend per agent + model</h2>";
     if (!o.routing.length) html += '<div class="sub">no data</div>';
     else {
-      html += '<table class="gridt"><tr><th>agent</th><th>model</th><th>sessions</th><th>steps</th><th>cost</th><th>$/step</th><th>ttft</th><th>success</th></tr>' +
+      html += '<div class="sub">Cost per step is context size × price per token. A note names which of the two is driving the spend. Rows are grouped by the session’s latest turn’s agent and model.</div>';
+      html += '<div class="tablewrap"><table class="gridt"><tr><th>agent</th><th>model</th><th>sessions</th><th>steps</th><th>cost</th><th>$/step</th><th>ctx/step</th><th>$/M tok</th><th>ttft</th><th>success</th></tr>' +
         o.routing.map(function (r) {
-          return '<tr' + (r.flag ? ' class="flag"' : '') + '><td class="soft">' + esc(r.agent) + '</td><td>' + esc(r.model) + '</td>' +
+          var notes = "";
+          if (r.priceNote) notes += '<span class="note">▲ ' + esc(r.priceNote) + '</span>';
+          if (r.contextNote) notes += '<span class="note">▲ ' + esc(r.contextNote) + '</span>';
+          var cls = r.priceNote ? "note-price" : (r.contextNote ? "note-context" : "");
+          return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="soft">' + esc(r.agent) + '</td><td>' + esc(r.model) + '</td>' +
             '<td>' + r.sessions + '</td><td>' + r.steps + '</td><td>' + fmt$(r.cost) + '</td><td>' + fmt$(r.costPerStep) + '</td>' +
+            '<td>' + fmt(Math.round(r.avgContextPerStep || 0)) + '</td>' +
+            '<td>' + (r.costPerMillionTokens != null ? "$" + r.costPerMillionTokens.toFixed(4) : "—") + '</td>' +
             '<td>' + (r.avgFirstTokenMs != null ? (r.avgFirstTokenMs / 1000).toFixed(1) + "s" : "—") + '</td>' +
-            '<td>' + Math.round(100 * r.successRate) + '%</td></tr>' +
-            (r.flag ? '<tr class="flag"><td colspan="8" style="font-family:inherit">▲ ' + esc(r.flag) + '</td></tr>' : '');
-        }).join("") + "</table>";
+            // No settled outcome anywhere in the group means "not finished
+            // yet", not "always failed".
+            '<td>' + (r.successRate != null ? Math.round(100 * r.successRate) + '%' : "—") + '</td></tr>' +
+            (notes ? '<tr class="' + cls + '"><td colspan="10" style="font-family:inherit">' + notes + '</td></tr>' : '');
+        }).join("") + "</table></div>";
     }
 
     html += "<h2>Smell Heatmap — recent sessions</h2>";
@@ -567,13 +635,23 @@ export const UI_HTML = `<!doctype html>
         var cls = k === "context_bomb" ? "bomb" : k === "thrash_loop" ? "thrash" : "cliff";
         return '<span class="d ' + cls + '"></span>';
       }).join("");
-      return '<a class="hcell" href="' + esc(s.path) + '" data-sid="' + esc(s.sessionID) + '">' + esc((s.title || s.sessionID.slice(0, 10)).slice(0, 22)) + dots + '</a>';
+      var label = s.title || s.sessionID.slice(0, 10);
+      // Truncated by the CSS, with the full text in the title attribute.
+      return '<a class="hcell" href="' + esc(s.path) + '" data-sid="' + esc(s.sessionID) + '" title="' + esc(label) + '">' +
+        '<span class="label">' + esc(label) + '</span>' + dots + '</a>';
     }).join("") + '</div>';
     $("main").innerHTML = html;
     wireLinks();
   }
 
-  loadSessions().then(function () { applyRoute(routeFromLocation(), { replace: true }); });
+  // The first load decides what the path shows. When the session list cannot
+  // be fetched, say so in the main pane instead of leaving it on "select a
+  // session".
+  loadSessions().then(function () {
+    applyRoute(routeFromLocation(), { replace: true });
+  }).catch(function (err) {
+    $("main").innerHTML = '<div class="empty">could not load sessions: ' + esc(err && err.message ? err.message : String(err)) + '</div>';
+  });
 })();
 </script>
 </body>
