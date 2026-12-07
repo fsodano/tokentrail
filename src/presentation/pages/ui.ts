@@ -81,7 +81,12 @@ export const UI_HTML = `<!doctype html>
   .sub { color: var(--muted); font-size: 12px; }
   /* A wide table scrolls inside its own box instead of widening the document. */
   .tablewrap { overflow-x: auto; max-width: 100%; }
-  table.wf { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  /* min-width: max-content: the table keeps the width its columns need
+     instead of shrinking to fit a narrow pane. Without it the browser
+     squeezes the one shrinkable column (the tool signature) down to its
+     minimum-content width, which overflow-wrap: anywhere allows to be a
+     single character. The overflow then scrolls inside .tablewrap. */
+  table.wf { width: 100%; min-width: max-content; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
   table.wf th { color: var(--muted); text-align: right; font-weight: 500; padding: 6px 8px;
     border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); }
   table.wf th:first-child, table.wf td:first-child { text-align: left; }
@@ -90,8 +95,10 @@ export const UI_HTML = `<!doctype html>
   table.wf tr.tool td { color: var(--muted); font-size: 11.5px; padding-left: 28px; }
   table.wf tr.tool td.dim { color: #64748b; }
   /* A tool's arguments are one long token: let it wrap instead of stretching
-     the table past the viewport. */
-  table.wf td.sig { white-space: normal; overflow-wrap: anywhere; max-width: 420px; }
+     the table past the viewport. The min-width is the invariant that stops
+     the column from collapsing to one character per line when the pane is
+     narrower than the table: the table scrolls sideways instead. */
+  table.wf td.sig { white-space: normal; overflow-wrap: anywhere; max-width: 420px; min-width: 220px; vertical-align: top; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
   .dot.ok { background: var(--green); } .dot.err { background: var(--red); } .dot.run { background: var(--amber); }
   .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10.5px;
@@ -733,9 +740,12 @@ export const UI_HTML = `<!doctype html>
           var d = deltas[c.toolID];
           var est = d ? fmt(d.outputTokens) : "";
           var cum = d ? fmt(d.cumulativeTokens) + " tok" + (d.cumulativeCostUsd != null ? " · " + fmt$(d.cumulativeCostUsd) : "") + " over " + d.lingerTurns + " turns" : "";
-          html += '<tr class="tool"><td class="left sig"><span class="dot ' + (c.status === "success" ? "ok" : c.status === "failed" ? "err" : "run") + '"></span>' + esc(c.name) +
+          // The signature spans the step and model columns: it needs room of
+          // its own, and the step column stays narrow when it does not share
+          // one with the signature.
+          html += '<tr class="tool"><td class="left sig" colspan="2"><span class="dot ' + (c.status === "success" ? "ok" : c.status === "failed" ? "err" : "run") + '"></span>' + esc(c.name) +
             ' <span class="dim">' + esc(c.inputSummary || "") + '</span></td>' +
-            '<td class="dim">est out: ' + est + '</td><td colspan="4" class="dim">' + esc(cum) + '</td><td colspan="2"></td></tr>';
+            '<td class="dim">est out: ' + est + '</td><td colspan="3" class="dim">' + esc(cum) + '</td><td colspan="2"></td></tr>';
         });
         var hidden = tools.length - shown.length;
         if (hidden > 0) {

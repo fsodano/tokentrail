@@ -34,6 +34,63 @@ describe("dashboard layout", () => {
   })
 })
 
+describe("the waterfall table cannot collapse a column", () => {
+  // The defect: the tool-call row puts the tool name and its input summary in
+  // the first cell, which was the only shrinkable cell in a table whose other
+  // cells are all nowrap. In a pane narrower than the table the browser
+  // squeezed that cell to its minimum-content width, and overflow-wrap:
+  // anywhere lets a minimum-content width be a single character, so the
+  // signature printed one character per line in a row thousands of pixels
+  // tall. The fix is a min-width on the signature cell plus a table that
+  // keeps its content width; the overflow then scrolls inside .tablewrap.
+
+  test("the signature cell keeps a minimum width, so it cannot collapse", () => {
+    const rule = UI_HTML.match(/table\.wf td\.sig \{[^}]*\}/)?.[0]
+    expect(rule).toBeDefined()
+    const minWidth = rule!.match(/min-width:\s*(\d+)px/)?.[1]
+    expect(minWidth).toBeDefined()
+    // 200px is the floor: below it the tool name and summary stop being
+    // readable, which is the defect in another form.
+    expect(Number(minWidth)).toBeGreaterThanOrEqual(200)
+  })
+
+  test("the waterfall table keeps the width its columns need", () => {
+    // Without min-width: max-content the table shrinks to fit the pane and
+    // the deficit lands on the one shrinkable column.
+    const rule = UI_HTML.match(/table\.wf \{[^}]*\}/)?.[0]
+    expect(rule).toBeDefined()
+    expect(rule!).toContain("min-width: max-content")
+  })
+
+  test("the signature cell still wraps its text and stays bounded", () => {
+    const rule = UI_HTML.match(/table\.wf td\.sig \{[^}]*\}/)?.[0]
+    expect(rule!).toContain("white-space: normal")
+    expect(rule!).toContain("overflow-wrap: anywhere")
+    expect(rule!).toContain("max-width: 420px")
+  })
+
+  test("the wrapper scrolls the table sideways instead of widening the page", () => {
+    expect(UI_HTML).toContain(".tablewrap { overflow-x: auto; max-width: 100%; }")
+  })
+
+  test("the signature has a column of its own, so the step column stays narrow", () => {
+    // The signature shares column one with the step number unless it spans
+    // two columns: a shared column is as wide as its widest cell, which
+    // pushed every step number into a 220px column.
+    expect(UI_HTML).toContain('<td class="left sig" colspan="2">')
+    // the tool row still fills the eight columns of the table exactly; a
+    // cell with no colspan attribute spans one column.
+    const row = UI_HTML.match(/<tr class="tool"><td class="left sig" colspan="2">[\s\S]*?<\/tr>/)?.[0]
+    expect(row).toBeDefined()
+    const cells = [...row!.matchAll(/<td\b([^>]*)>/g)].map((m) => {
+      const attr = (m[1] ?? "").match(/colspan="(\d+)"/)?.[1]
+      return attr ? Number(attr) : 1
+    })
+    expect(cells).toEqual([2, 1, 3, 2])
+    expect(cells.reduce((a, b) => a + b, 0)).toBe(8)
+  })
+})
+
 describe("dashboard script", () => {
   test("the waterfall wraps its table so it cannot widen the document", () => {
     expect(UI_HTML).toContain('<div class="tablewrap"><table class="wf">')
