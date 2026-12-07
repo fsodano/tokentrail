@@ -41,6 +41,38 @@ describe("OpenCode V2 ingestion: run records", () => {
     await repo.close()
   })
 
+  test("an idle event does not downgrade a settled session outcome", async () => {
+    const repo = await SqliteTraceRepository.open(join(dir, "idle-after-success.db"))
+    const ingestion = new OpencodeV2Ingestion(repo)
+
+    await ingestion.handle(event("session.execution.started", 1000))
+    await ingestion.handle(event("session.execution.succeeded", 2000))
+    await ingestion.handle(event("session.idle", 3000))
+
+    // the session outcome keeps its run semantics: `session.idle` is a
+    // session-state signal, not a run outcome, and the outcome column feeds
+    // the routing table's success rate
+    expect((await repo.getSession("s1"))?.outcome).toBe("succeeded")
+
+    // the idle run is still recorded: that is what makes the session
+    // complete
+    const runs = await repo.listRuns("s1")
+    expect(runs.map((r) => r.status)).toContain("idle")
+    await repo.close()
+  })
+
+  test("an idle event does not downgrade a failed session outcome", async () => {
+    const repo = await SqliteTraceRepository.open(join(dir, "idle-after-failure.db"))
+    const ingestion = new OpencodeV2Ingestion(repo)
+
+    await ingestion.handle(event("session.execution.started", 1000))
+    await ingestion.handle(event("session.execution.failed", 2000))
+    await ingestion.handle(event("session.idle", 3000))
+
+    expect((await repo.getSession("s1"))?.outcome).toBe("failed")
+    await repo.close()
+  })
+
   test("a start and an end event with the same millisecond keep a defined order", async () => {
     const repo = await SqliteTraceRepository.open(join(dir, "same-ms.db"))
     const ingestion = new OpencodeV2Ingestion(repo)

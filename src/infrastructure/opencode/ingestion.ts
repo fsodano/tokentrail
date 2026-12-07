@@ -175,10 +175,16 @@ export class OpencodeV2Ingestion {
           // A session that goes idle has finished its run: `idle` is a
           // terminal status, so a session whose only end signal is this one
           // counts as complete.
+          //
+          // The session row keeps its run semantics. `session.idle` is a
+          // session-state signal, not a run outcome: a session that already
+          // succeeded (or failed) keeps that outcome, because the outcome
+          // column feeds the routing table's success rate, and a settled
+          // session going idle must not stop counting as settled.
           await this.repo.upsertSession({
             sessionID,
             source: "opencode",
-            outcome: "idle",
+            outcome: await this.idleOutcome(sessionID),
             timeCreated: num(event.created),
             timeUpdated: num(event.created),
           })
@@ -395,6 +401,21 @@ export class OpencodeV2Ingestion {
     if (!session?.providerID || !session.modelID) return reported
     const price = await this.prices.priceFor(session.providerID, session.modelID, promptSize(tokens))
     return price ? estimateCostUsd(tokens, price) : reported
+  }
+
+  /**
+   * The session outcome to record for an idle event.
+   *
+   * A settled outcome is kept: `succeeded` and `failed` are what the routing
+   * table counts as settled, and a session that succeeded and then went idle
+   * must keep counting as settled. Only a session with no settled outcome
+   * yet — an idle-only session — records `idle`.
+   */
+  private async idleOutcome(sessionID: string): Promise<string> {
+    const session = await this.repo.getSession(sessionID)
+    const outcome = session?.outcome
+    if (outcome === "succeeded" || outcome === "failed" || outcome === "interrupted") return outcome
+    return "idle"
   }
 
   private async sessionOutcome(sessionID: string, event: AnyEvent, outcome: string): Promise<void> {
