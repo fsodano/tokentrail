@@ -5,6 +5,8 @@ export type HttpRequest = {
   method: "GET" | "POST"
   path: string
   body?: unknown
+  /** The request's query string, already parsed. */
+  query: URLSearchParams
 }
 
 export type HttpResponse = {

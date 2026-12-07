@@ -13,6 +13,7 @@ function repoStub() {
     getSession: async () => undefined,
     getTurn: async () => undefined,
     turnsMissingCost: async () => [],
+    turnsMissingCostPage: async () => [],
     updateTurnCost: async () => undefined,
     upsertSession: async () => undefined,
     setSessionDirectory: async () => undefined,
@@ -35,6 +36,17 @@ function repoStub() {
       snapshots.push({ sessionID: row.sessionID, fileCount: row.fileCount })
     },
     latestVcsSnapshot: async () => undefined,
+    listKnownDirectories: async () => [],
+    listSessionPage: async () => [],
+    listRuns: async () => [],
+    getMetricSnapshot: async () => undefined,
+    listMetricSnapshots: async () => [],
+    listTrapSignatures: async () => [],
+    listSpendPairs: async () => [],
+    listRuleMarkers: async () => [],
+    getRuleMarker: async () => undefined,
+    saveMetricSnapshot: async () => undefined,
+    saveRuleMarker: async () => undefined,
     close: async () => undefined,
   }
   return { repo, nudges, snapshots }

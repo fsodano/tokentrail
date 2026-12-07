@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildContainer, type RuntimeContext } from "../src/composition/container.ts"
+import { SqliteTraceRepository } from "../src/infrastructure/db/sqlite-trace-repository.ts"
+import { emptyTokens } from "../src/domain/entities/trace.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "tokentrail-ctr-"))
 const PORT = 46119
@@ -95,6 +97,88 @@ describe("container lifecycle", () => {
       expect(existsSync(dbPath)).toBe(false)
     } finally {
       rmSync(join(dir, ".tokentrail-disable"))
+    }
+  })
+
+  test("the metric snapshots are refreshed after the cost repair, not before", async () => {
+    const dbPath = join(dir, "repair-order.db")
+    // a session whose turn was stored without a cost: the startup repair
+    // prices it, and the snapshot must carry the repaired number.
+    const seed = await SqliteTraceRepository.open(dbPath)
+    await seed.upsertSession({
+      sessionID: "s1",
+      directory: dir,
+      source: "opencode",
+      timeCreated: 1000,
+      timeUpdated: 2000,
+    })
+    await seed.upsertTurn({
+      sessionID: "s1",
+      messageID: "m1",
+      providerID: "anthropic",
+      modelID: "claude-test",
+      cost: 0,
+      tokens: { ...emptyTokens(), input: 1000, output: 200 },
+      timeStarted: 1000,
+      timeEnded: 1500,
+      seq: 0,
+    })
+    await seed.recordRun({ sessionID: "s1", status: "succeeded", time: 2000 })
+    await seed.close()
+
+    const container = await buildContainer({
+      ...fakeCtx(dbPath),
+      model: {
+        list: async () => [
+          {
+            id: "claude-test",
+            providerID: "anthropic",
+            cost: { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 },
+          },
+        ],
+      },
+    })
+    try {
+      // the startup chain is: repair the costs, then refresh the snapshots
+      const deadline = Date.now() + 8000
+      let snapshot: { turnCost: number } | undefined
+      while (Date.now() < deadline) {
+        const repo = await SqliteTraceRepository.open(dbPath)
+        snapshot = await repo.getMetricSnapshot("s1")
+        await repo.close()
+        if (snapshot && snapshot.turnCost > 0) break
+        await Bun.sleep(100)
+      }
+      expect(snapshot).toBeDefined()
+      // the repaired cost is in the snapshot: the refresh ran after the repair
+      expect(snapshot?.turnCost).toBeGreaterThan(0)
+    } finally {
+      await container.dispose()
+    }
+  })
+
+  test("the metrics API is served by the container", async () => {
+    const dbPath = join(dir, "metrics-api.db")
+    const container = await buildContainer(fakeCtx(dbPath))
+    try {
+      const seed = await SqliteTraceRepository.open(dbPath)
+      await seed.upsertSession({
+        sessionID: "ses_1",
+        directory: "/work/tokentrail",
+        source: "opencode",
+        timeCreated: 1000,
+        timeUpdated: 2000,
+      })
+      await seed.recordRun({ sessionID: "ses_1", status: "succeeded", time: 2000 })
+      await seed.close()
+
+      const response = await fetch(`http://127.0.0.1:${PORT}/api/metrics?directory=${encodeURIComponent("/work/tokentrail")}`)
+      expect(response.status).toBe(200)
+      const json = (await response.json()) as { granularity: string; scope: { directory: string } }
+      expect(json.granularity).toBe("session")
+      expect(json.scope.directory).toBe("/work/tokentrail")
+    } finally {
+      await container.dispose()
     }
   })
 })

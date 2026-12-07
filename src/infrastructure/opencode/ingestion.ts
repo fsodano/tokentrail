@@ -4,7 +4,7 @@
 
 import type { TraceRepository } from "../../application/ports/trace-repository.ts"
 import type { PriceProvider } from "../../application/ports/price-provider.ts"
-import type { ToolCall, Turn } from "../../domain/entities/trace.ts"
+import type { TokenUsage, ToolCall, Turn } from "../../domain/entities/trace.ts"
 import { emptyTokens } from "../../domain/entities/trace.ts"
 import { estimateCostUsd, promptSize } from "../../domain/rules/cost.ts"
 
@@ -20,6 +20,7 @@ const EVENT_TYPES = [
   "session.execution.succeeded",
   "session.execution.failed",
   "session.execution.interrupted",
+  "session.idle",
   "session.step.started",
   "session.step.first-token",
   "session.step.ended",
@@ -48,13 +49,16 @@ type AnyEvent = {
 export class OpencodeV2Ingestion {
   private readonly repo: TraceRepository
   private readonly prices?: PriceProvider
+  /** Whether live nudges are on for this load; stored on every run start. */
+  private readonly nudgesEnabled: boolean
   private toolNames = new Map<string, string>()
   private turnModels = new Map<string, { providerID?: string; modelID?: string }>()
   private directorySeen = new Set<string>()
 
-  constructor(repo: TraceRepository, prices?: PriceProvider) {
+  constructor(repo: TraceRepository, prices?: PriceProvider, options: { nudgesEnabled?: boolean } = {}) {
     this.repo = repo
     this.prices = prices
+    this.nudgesEnabled = options.nudgesEnabled !== false
   }
 
   eventTypes(): readonly string[] {
@@ -155,11 +159,41 @@ export class OpencodeV2Ingestion {
             status: "failed",
             time: num(event.created),
             error: str((event.data.error as { message?: string })?.message),
+            nudgesEnabled: this.nudgesEnabled,
           })
           return
         case "session.execution.interrupted":
           await this.sessionOutcome(sessionID, event, "interrupted")
-          await this.repo.recordRun({ sessionID, status: "interrupted", time: num(event.created) })
+          await this.repo.recordRun({
+            sessionID,
+            status: "interrupted",
+            time: num(event.created),
+            nudgesEnabled: this.nudgesEnabled,
+          })
+          return
+        case "session.idle":
+          // A session that goes idle has finished its run: `idle` is a
+          // terminal status, so a session whose only end signal is this one
+          // counts as complete.
+          //
+          // The session row keeps its run semantics. `session.idle` is a
+          // session-state signal, not a run outcome: a session that already
+          // succeeded (or failed) keeps that outcome, because the outcome
+          // column feeds the routing table's success rate, and a settled
+          // session going idle must not stop counting as settled.
+          await this.repo.upsertSession({
+            sessionID,
+            source: "opencode",
+            outcome: await this.idleOutcome(sessionID),
+            timeCreated: num(event.created),
+            timeUpdated: num(event.created),
+          })
+          await this.repo.recordRun({
+            sessionID,
+            status: "idle",
+            time: num(event.created),
+            nudgesEnabled: this.nudgesEnabled,
+          })
           return
         case "session.step.started": {
           const model = event.data.model as { providerID?: string; id?: string } | undefined
@@ -173,6 +207,10 @@ export class OpencodeV2Ingestion {
             modelID: str(model?.id),
             cost: 0,
             tokens: emptyTokens(),
+            // a started step has no usage yet: its JSON carries no
+            // cache-write field, so a step that never ends does not read as
+            // "zero cache-write tokens"
+            tokensJSON: JSON.stringify({ input: 0, output: 0, reasoning: 0, cacheRead: 0 }),
             timeStarted: num(event.data.started) || num(event.created),
             seq: 0,
           })
@@ -183,14 +221,15 @@ export class OpencodeV2Ingestion {
           return
         case "session.step.ended": {
           const messageID = str(event.data.assistantMessageID) ?? ""
-          const tokens = tokenUsage(event.data.tokens)
-          const cost = await this.turnCost(sessionID, messageID, tokens, num(event.data.cost))
+          const usage = tokenUsage(event.data.tokens)
+          const cost = await this.turnCost(sessionID, messageID, usage.tokens, num(event.data.cost))
           await this.repo.upsertTurn({
             sessionID,
             messageID,
             finish: str(event.data.finish),
             cost,
-            tokens,
+            tokens: usage.tokens,
+            tokensJSON: usage.json,
             timeEnded: num(event.created),
             files: Array.isArray(event.data.files) ? (event.data.files as string[]) : undefined,
             seq: 0,
@@ -199,15 +238,16 @@ export class OpencodeV2Ingestion {
         }
         case "session.step.failed": {
           const err = event.data.error as { message?: string; type?: string } | undefined
-          const tokens = tokenUsage(event.data.tokens)
+          const usage = tokenUsage(event.data.tokens)
           const messageID = str(event.data.assistantMessageID) ?? ""
-          const cost = await this.turnCost(sessionID, messageID, tokens, num(event.data.cost))
+          const cost = await this.turnCost(sessionID, messageID, usage.tokens, num(event.data.cost))
           await this.repo.upsertTurn({
             sessionID,
             messageID,
             finish: str(event.data.finish) ?? "error",
             cost,
-            tokens,
+            tokens: usage.tokens,
+            tokensJSON: usage.json,
             timeEnded: num(event.created),
             error: err ? `${err.type ?? "error"}: ${err.message ?? ""}` : "step failed",
             seq: 0,
@@ -260,38 +300,42 @@ export class OpencodeV2Ingestion {
             seq: 0,
           })
           return
-        case "session.compaction.ended":
+        case "session.compaction.ended": {
+          const usage = tokenUsage(event.data.tokens)
           await this.repo.upsertCompaction({
             sessionID,
             eventID: str(event.id) ?? "",
             reason: str(event.data.reason),
             timeEnded: num(event.created),
-            cost: await this.auxCost(sessionID, tokenUsage(event.data.tokens), num(event.data.cost)),
-            tokens: tokenUsage(event.data.tokens),
+            cost: await this.auxCost(sessionID, usage.tokens, num(event.data.cost)),
+            tokens: usage.tokens,
             seq: 0,
           })
           return
-        case "session.compaction.failed":
+        }
+        case "session.compaction.failed": {
+          const usage = tokenUsage(event.data.tokens)
           await this.repo.upsertCompaction({
             sessionID,
             eventID: str(event.id) ?? "",
             reason: str(event.data.reason),
             timeEnded: num(event.created),
-            cost: await this.auxCost(sessionID, tokenUsage(event.data.tokens), num(event.data.cost)),
-            tokens: tokenUsage(event.data.tokens),
+            cost: await this.auxCost(sessionID, usage.tokens, num(event.data.cost)),
+            tokens: usage.tokens,
             seq: 0,
           })
           return
+        }
         case "session.usage.recorded": {
           const source = str(event.data.source)
           if (source === "compaction") return // counted via compaction events
-          const tokens = tokenUsage(event.data.tokens)
+          const usage = tokenUsage(event.data.tokens)
           await this.repo.upsertAuxUsage({
             sessionID,
             eventID: str(event.id) ?? "",
             source: source ?? "aux",
-            cost: await this.auxCost(sessionID, tokens, num(event.data.cost)),
-            tokens,
+            cost: await this.auxCost(sessionID, usage.tokens, num(event.data.cost)),
+            tokens: usage.tokens,
           })
           return
         }
@@ -334,7 +378,7 @@ export class OpencodeV2Ingestion {
   private async turnCost(
     sessionID: string,
     messageID: string,
-    tokens: ReturnType<typeof tokenUsage>,
+    tokens: TokenUsage,
     reported: number,
   ): Promise<number> {
     if (reported > 0) return reported
@@ -348,7 +392,7 @@ export class OpencodeV2Ingestion {
   /** Same fallback for compaction and aux usage, priced at the session's model. */
   private async auxCost(
     sessionID: string,
-    tokens: ReturnType<typeof tokenUsage>,
+    tokens: TokenUsage,
     reported: number,
   ): Promise<number> {
     if (reported > 0) return reported
@@ -357,6 +401,21 @@ export class OpencodeV2Ingestion {
     if (!session?.providerID || !session.modelID) return reported
     const price = await this.prices.priceFor(session.providerID, session.modelID, promptSize(tokens))
     return price ? estimateCostUsd(tokens, price) : reported
+  }
+
+  /**
+   * The session outcome to record for an idle event.
+   *
+   * A settled outcome is kept: `succeeded` and `failed` are what the routing
+   * table counts as settled, and a session that succeeded and then went idle
+   * must keep counting as settled. Only a session with no settled outcome
+   * yet — an idle-only session — records `idle`.
+   */
+  private async idleOutcome(sessionID: string): Promise<string> {
+    const session = await this.repo.getSession(sessionID)
+    const outcome = session?.outcome
+    if (outcome === "succeeded" || outcome === "failed" || outcome === "interrupted") return outcome
+    return "idle"
   }
 
   private async sessionOutcome(sessionID: string, event: AnyEvent, outcome: string): Promise<void> {
@@ -368,9 +427,21 @@ export class OpencodeV2Ingestion {
       timeUpdated: num(event.created),
     })
     if (outcome === "started") {
-      await this.repo.recordRun({ sessionID, status: "started", time: num(event.created) })
+      // The effective nudge setting is stored on the run: an empty `nudges`
+      // table can mean nudges were disabled, not that there were zero nudges.
+      await this.repo.recordRun({
+        sessionID,
+        status: "started",
+        time: num(event.created),
+        nudgesEnabled: this.nudgesEnabled,
+      })
     } else if (outcome === "succeeded") {
-      await this.repo.recordRun({ sessionID, status: "succeeded", time: num(event.created) })
+      await this.repo.recordRun({
+        sessionID,
+        status: "succeeded",
+        time: num(event.created),
+        nudgesEnabled: this.nudgesEnabled,
+      })
     }
   }
 
@@ -399,16 +470,35 @@ function hasTokens(tokens: { input: number; output: number; reasoning: number; c
   return tokens.input + tokens.output + tokens.reasoning + tokens.cacheRead + tokens.cacheWrite > 0
 }
 
-function tokenUsage(v: unknown) {
+/**
+ * The token usage of a step, plus the raw JSON to store with it.
+ *
+ * Cache-write tokens have no column: they live only in the stored JSON. An
+ * event that carries no `cache.write` field must keep that absence, or a
+ * missing value would be read as a real zero. The raw JSON is what the
+ * snapshot later parses to tell "no cache-write tokens" apart from "the
+ * field was never reported".
+ */
+function tokenUsage(v: unknown): { tokens: TokenUsage; json: string } {
   const t = (v ?? {}) as Record<string, unknown>
   const cache = (t.cache ?? {}) as Record<string, unknown>
-  return {
+  const tokens: TokenUsage = {
     input: num(t.input),
     output: num(t.output),
     reasoning: num(t.reasoning),
     cacheRead: num(cache.read),
     cacheWrite: num(cache.write),
   }
+  const json = JSON.stringify({
+    input: tokens.input,
+    output: tokens.output,
+    reasoning: tokens.reasoning,
+    cacheRead: tokens.cacheRead,
+    // only a reported cache-write value is stored: an absent field stays
+    // absent, so the snapshot can report it as missing rather than zero
+    ...(typeof cache.write === "number" && Number.isFinite(cache.write) ? { cacheWrite: tokens.cacheWrite } : {}),
+  })
+  return { tokens, json }
 }
 
 function contentText(content: unknown): string | undefined {
