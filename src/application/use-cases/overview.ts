@@ -5,7 +5,7 @@
 import type { TraceRepository } from "../ports/trace-repository.ts"
 import type { AnalyzeSession } from "./analyze-session.ts"
 import { clusterTraps, type SessionSmells, type TrapCluster } from "../../domain/rules/traps.ts"
-import { routingTable, type RoutingRow } from "../../domain/rules/routing.ts"
+import { perTurnSpendTable, routingTable, type PerTurnSpendRow, type RoutingRow } from "../../domain/rules/routing.ts"
 
 export const OVERVIEW_SESSION_LIMIT = 60
 
@@ -23,7 +23,10 @@ export type SessionOverviewRow = {
 
 export type Overview = {
   traps: TrapCluster[]
+  /** Whole-session attribution: a session's cost is billed to its latest turn's pair. */
   routing: RoutingRow[]
+  /** Per-turn attribution: every turn's cost is billed to the pair it ran on. */
+  perTurnSpend: PerTurnSpendRow[]
   sessions: SessionOverviewRow[]
   analyzedSessions: number
 }
@@ -69,9 +72,15 @@ export class BuildOverviewUseCase implements BuildOverview {
       }
     }
 
+    // The per-turn spend series: every turn's own cost, billed to the pair
+    // it ran on. It comes from the stored metric snapshots' spend-pair
+    // rows, so it covers the same sessions the overview analyzed.
+    const spendPairs = await this.repo.listSpendPairsForSessions(summaries.map((s) => s.sessionID))
+
     return {
       traps: clusterTraps(forClustering),
       routing: routingTable(summaries),
+      perTurnSpend: perTurnSpendTable(spendPairs),
       sessions: rows,
       analyzedSessions: rows.length,
     }

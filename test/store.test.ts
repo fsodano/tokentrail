@@ -485,6 +485,64 @@ CREATE TABLE vcs_snapshots (
     expect(await repo.listSpendPairs("s1")).toHaveLength(0)
     await repo.close()
   })
+
+  test("the per-turn spend pairs of many sessions are read in one query", async () => {
+    const repo = await SqliteTraceRepository.open(join(dir, "spend-pairs-many.db"))
+    const snapshot = {
+      sessionID: "s1",
+      directory: "/work/demo",
+      firstObservedAt: 1000,
+      lastActivityAt: 2000,
+      computedAt: 3000,
+      definitionVersion: "v1",
+      turnCount: 1,
+      startTimeAnomaly: false,
+      isComplete: true,
+      nudgesEnabled: null,
+      zeroCostTokenTurns: 0,
+      cacheWriteTokens: 0,
+      cacheWriteMissingTurns: 0,
+      turnCost: 0.5,
+      compactionCost: 0,
+      auxCost: 0,
+      inputTokens: 0,
+      cachedTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
+      contextBombCount: 0,
+      thrashLoopCount: 0,
+      cacheCliffCount: 0,
+      blameWindowSteps: 9,
+      nudgeCount: 0,
+      nudgeRecurrenceCount: null,
+      nudgeEligibleCount: 0,
+      revertCount: 0,
+      revertedCost: 0,
+    }
+    const other = { ...snapshot, sessionID: "s2" }
+    await repo.saveMetricSnapshot(
+      snapshot,
+      [],
+      [{ sessionID: "s1", agent: "build", providerID: "p", modelID: "m-a", turnCost: 0.5, turnCount: 2 }],
+    )
+    await repo.saveMetricSnapshot(
+      other,
+      [],
+      [{ sessionID: "s2", agent: "build", providerID: "p", modelID: "m-b", turnCost: 0.25, turnCount: 1 }],
+    )
+
+    // both sessions' pairs come back in one call
+    const both = await repo.listSpendPairsForSessions(["s1", "s2"])
+    expect(both).toHaveLength(2)
+    expect(both.map((p) => p.sessionID).sort()).toEqual(["s1", "s2"])
+    // only the named sessions come back
+    const one = await repo.listSpendPairsForSessions(["s1"])
+    expect(one).toHaveLength(1)
+    expect(one[0]?.modelID).toBe("m-a")
+    // an empty list is not a syntax error
+    expect(await repo.listSpendPairsForSessions([])).toEqual([])
+    await repo.close()
+  })
 })
 
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }))

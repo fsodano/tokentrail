@@ -265,7 +265,7 @@ describe("the issue explainer copy", () => {
     // every key quoted, no trailing comma, no comment: JSON.parse is the
     // check, and it has to accept the block as it stands in the sheet
     const map = sheetCopyMap()
-    expect(Object.keys(map).length).toBe(22)
+    expect(Object.keys(map).length).toBe(24)
     for (const [key, entry] of Object.entries(map)) {
       expect(typeof entry.label).toBe("string")
       expect(typeof entry.tooltip).toBe("string")
@@ -290,15 +290,13 @@ describe("the issue explainer copy", () => {
     }
   })
 
-  test("the proposed-metrics keys stay in the sheet and off the page", () => {
-    // rule_marker, cohort and first_observed describe a dashboard that does
-    // not exist yet: they are written down, not wired to a label
+  test("the metrics keys are wired to labels on the metrics view", () => {
+    // rule_marker, cohort and first_observed describe the metrics view:
+    // the marker control, the before/after card and the x-axis label.
     const sheet = sheetCopyMap()
-    expect(Object.keys(sheet)).toContain("rule_marker")
-    expect(Object.keys(sheet)).toContain("cohort")
-    expect(Object.keys(sheet)).toContain("first_observed")
     for (const key of ["rule_marker", "cohort", "first_observed"]) {
-      expect(pageKeys()).not.toContain(key)
+      expect(Object.keys(sheet)).toContain(key)
+      expect(pageKeys()).toContain(key)
     }
   })
 })
@@ -372,6 +370,61 @@ describe("the issue explainer interaction", () => {
   test("the panel is sized in viewport units, so it cannot widen the page", () => {
     expect(UI_HTML).toContain("width: min(560px, calc(100vw - 24px))")
     expect(UI_HTML).toContain("#issue-panel { position: fixed;")
+  })
+
+  // The three metrics keys are wired to real labels on the metrics view:
+  // the marker control, the before/after card and the x-axis caption. A key
+  // in the sheet that no label uses is copy nobody can reach.
+  test("the rule marker explainer is on the marker control", () => {
+    expect(UI_HTML).toContain('expl("rule_marker", "rule marker")')
+    // The record button carries the explainer as its own data-issue, so the
+    // label is not a button inside a button.
+    expect(UI_HTML).toContain('id="madd" data-issue="rule_marker"')
+  })
+
+  test("the two attributions have their own explainers", () => {
+    // The routing table and the per-turn series measure the same money
+    // differently, so each needs its own label.
+    expect(UI_HTML).toContain('expl("routing_attribution", "whole-session attribution")')
+    expect(UI_HTML).toContain('expl("per_turn_attribution", "per-turn attribution")')
+  })
+
+  test("every empty state the page renders is in the sheet's list", () => {
+    // The sheet lists the strings the page renders when a panel is empty.
+    // A page string that is not in the list is copy nobody can reach.
+    const sheet = sheetCopyMap()
+    const listed = sheet["empty_state"]?.label ?? ""
+    for (const state of [
+      "no steps recorded",
+      "no data",
+      "no per-turn spend recorded yet",
+      "no repeated habits yet",
+      "none detected — clean run",
+      "no sizable tool outputs",
+      "no carried tool outputs in the current window",
+    ]) {
+      expect(listed).toContain(state)
+    }
+    // and the page's own per-turn empty state is one of them
+    expect(UI_HTML).toContain('expl("empty_state", "no per-turn spend recorded yet")')
+  })
+
+  test("the cohort explainer is on the before/after card", () => {
+    expect(UI_HTML).toContain('expl("cohort"')
+  })
+
+  test("the first-observed explainer is the chart's x-axis label", () => {
+    expect(UI_HTML).toContain(
+      'expl("first_observed", "first observed activity", "first observed activity")',
+    )
+  })
+
+  test("the x-axis label never says session start", () => {
+    // The stored time is the first observation, not a verified start. The
+    // copy mentions the phrase only to deny it, so the caption itself is
+    // what has to be checked.
+    const caption = UI_HTML.match(/expl\("first_observed", "([^"]*)"/)?.[1]
+    expect(caption).toBe("first observed activity")
   })
 
   test("the keyboard gets the panel's close button and the label back", () => {

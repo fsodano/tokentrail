@@ -115,6 +115,7 @@ describe("the overview window", () => {
     )
     const repo = {
       listSessions: async () => summaries,
+      listSpendPairsForSessions: async () => [],
     } as unknown as TraceRepository
     const analyzeSession = {
       execute: async () => undefined,
@@ -127,5 +128,54 @@ describe("the overview window", () => {
     expect(overview.routing.map((r) => r.model)).not.toContain(`model-${OVERVIEW_SESSION_LIMIT}`)
     // the session count per row is 1: the extra sessions were never seen
     expect(overview.routing[0]?.sessions).toBe(1)
+  })
+})
+
+describe("the per-turn spend series", () => {
+  test("the overview returns the per-turn pairs of the sessions it analyzed", async () => {
+    // The overview now carries a second attribution next to the routing
+    // table: every turn's own cost, billed to the pair it ran on.
+    const summaries = [summary("s1", "build", "m-a"), summary("s2", "build", "m-b")]
+    const asked: string[][] = []
+    const repo = {
+      listSessions: async () => summaries,
+      listSpendPairsForSessions: async (ids: string[]) => {
+        asked.push(ids)
+        return [
+          { sessionID: "s1", agent: "build", providerID: "p", modelID: "m-a", turnCost: 0.5, turnCount: 3 },
+          { sessionID: "s1", agent: "build", providerID: "p", modelID: "m-b", turnCost: 0.25, turnCount: 1 },
+          { sessionID: "s2", agent: "build", providerID: "p", modelID: "m-a", turnCost: 0.25, turnCount: 2 },
+        ]
+      },
+    } as unknown as TraceRepository
+    const analyzeSession = {
+      execute: async () => undefined,
+    } as unknown as AnalyzeSession
+
+    const overview = await new BuildOverviewUseCase(repo, analyzeSession).execute()
+
+    // the pairs are read for the analyzed sessions
+    expect(asked).toEqual([["s1", "s2"]])
+    expect(overview.perTurnSpend).toHaveLength(2)
+    const a = overview.perTurnSpend.find((r) => r.modelID === "m-a")
+    expect(a?.turnCost).toBeCloseTo(0.75, 10)
+    expect(a?.sessions).toBe(2)
+    expect(a?.turnCount).toBe(5)
+    expect(a?.share).toBeCloseTo(0.75, 10)
+    // the routing table is untouched: it is the whole-session attribution
+    expect(overview.routing).toHaveLength(2)
+  })
+
+  test("no stored pairs means an empty series, not a zero row", async () => {
+    const repo = {
+      listSessions: async () => [summary("s1", "build", "m-a")],
+      listSpendPairsForSessions: async () => [],
+    } as unknown as TraceRepository
+    const analyzeSession = {
+      execute: async () => undefined,
+    } as unknown as AnalyzeSession
+
+    const overview = await new BuildOverviewUseCase(repo, analyzeSession).execute()
+    expect(overview.perTurnSpend).toEqual([])
   })
 })

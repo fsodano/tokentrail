@@ -10,6 +10,7 @@ export const UI_ROUTES = {
   session: "/session/",
   project: "/project/",
   overview: "/overview",
+  metrics: "/metrics",
 } as const
 
 export type UiRoute =
@@ -17,6 +18,7 @@ export type UiRoute =
   | { kind: "session"; sessionID: string }
   | { kind: "project"; key: string }
   | { kind: "overview" }
+  | { kind: "metrics" }
   | { kind: "unknown" }
 
 /** Strip the query and any trailing slash: `/session/abc/` -> `/session/abc`. */
@@ -40,6 +42,7 @@ export const parseRoute = (path: string): UiRoute => {
   // API paths are never pages: they must keep returning JSON.
   if (clean.startsWith("/api/")) return { kind: "unknown" }
   if (clean === UI_ROUTES.overview) return { kind: "overview" }
+  if (clean === UI_ROUTES.metrics) return { kind: "metrics" }
   if (clean.startsWith(UI_ROUTES.session)) {
     const sessionID = decode(clean.slice(UI_ROUTES.session.length))
     return sessionID ? { kind: "session", sessionID } : { kind: "unknown" }
@@ -139,6 +142,14 @@ export class Links {
 
   overviewUrl(): string {
     return this.baseUrl + this.overviewPath()
+  }
+
+  metricsPath(): string {
+    return UI_ROUTES.metrics
+  }
+
+  metricsUrl(): string {
+    return this.baseUrl + this.metricsPath()
   }
 
   /** The link to a project, built from the directory that identifies it. */

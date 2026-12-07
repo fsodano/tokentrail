@@ -14,6 +14,7 @@
 // cause. The cost-per-step column stays on screen: it is the real spend.
 
 import type { SessionSummary } from "../entities/trace.ts"
+import type { SpendPairRow } from "../entities/metrics.ts"
 
 export type RoutingRow = {
   agent: string
@@ -175,4 +176,68 @@ export function routingTable(sessions: SessionSummary[]): RoutingRow[] {
 function lowerMedianOf(sorted: number[]): number | undefined {
   if (!sorted.length) return undefined
   return sorted[(sorted.length - 1) >> 1]
+}
+
+/**
+ * One row of the per-turn spend series: the spend of every turn that ran on
+ * one agent/provider/model pair.
+ *
+ * This is a different attribution from `RoutingRow`. The routing table bills
+ * a whole session to the pair of its *latest* turn, so a session that
+ * switched models is charged entirely to the model it ended on. The
+ * per-turn series charges each turn to the pair it actually ran on, so the
+ * same session can appear on two rows. Neither is a quality measure.
+ */
+export type PerTurnSpendRow = {
+  agent: string
+  providerID: string
+  modelID: string
+  /** The turn cost of every turn on this pair, summed. */
+  turnCost: number
+  /** How many turns ran on this pair. */
+  turnCount: number
+  /** How many distinct sessions used this pair. */
+  sessions: number
+  /** This pair's share of the total turn cost; null when that total is zero. */
+  share: number | null
+}
+
+/**
+ * Per-turn spend grouped by the agent/provider/model pair each turn ran on.
+ *
+ * `spendByPair()` in `src/domain/rules/metrics.ts` groups one session's
+ * turns; this groups the stored pair rows of many sessions. A missing agent
+ * is "build" and a missing provider or model is "unknown", the same
+ * fallbacks the metric snapshot uses, so the two views name the same pairs.
+ */
+export function perTurnSpendTable(pairs: SpendPairRow[]): PerTurnSpendRow[] {
+  const groups = new Map<string, PerTurnSpendRow & { sessionIDs: Set<string> }>()
+  for (const pair of pairs) {
+    const key = `${pair.agent}|${pair.providerID}|${pair.modelID}`
+    const group = groups.get(key) ?? {
+      agent: pair.agent,
+      providerID: pair.providerID,
+      modelID: pair.modelID,
+      turnCost: 0,
+      turnCount: 0,
+      sessions: 0,
+      share: null,
+      sessionIDs: new Set<string>(),
+    }
+    group.turnCost += pair.turnCost
+    group.turnCount += pair.turnCount
+    group.sessionIDs.add(pair.sessionID)
+    groups.set(key, group)
+  }
+  const rows = [...groups.values()]
+  const total = rows.reduce((sum, r) => sum + r.turnCost, 0)
+  for (const row of rows) {
+    row.sessions = row.sessionIDs.size
+    // A zero total means the share is unknown, not zero: a zero would read
+    // as "this pair was never used".
+    row.share = total > 0 ? row.turnCost / total : null
+  }
+  return rows
+    .map(({ sessionIDs: _sessionIDs, ...row }) => row)
+    .sort((a, b) => b.turnCost - a.turnCost)
 }
