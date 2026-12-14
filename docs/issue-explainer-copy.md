@@ -198,11 +198,11 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
 
 ## Empty states
 
-**Labels:** `no steps recorded`; `no data`; `no per-turn spend recorded yet`; `no repeated habits yet`; `none detected — clean run`; `no sizable tool outputs`; `no carried tool outputs in the current window`; `none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false)`; `no instruction/config/model/mcp changes recorded in this session`; `no traces yet — run an opencode session with the plugin loaded`.
+**Labels:** `no steps recorded`; `no data`; `no per-turn spend recorded yet`; `no repeated habits yet`; `none detected — clean run`; `no sizable tool outputs`; `no carried tool outputs in the current window`; `none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false)`; `no instruction/config/model/mcp changes recorded in this session`; `no traces yet — run an opencode session with the plugin loaded`; `no revert history`.
 
 **Hover:** An empty panel has no rows to show; check the panel before reading the blank as zero activity.
 
-**Click:** `no steps recorded`: no waterfall steps; `no data`: no routing rows; `no per-turn spend recorded yet`: no stored per-turn pair rows for the sessions in scope, which happens before the metric snapshots have been computed; `no repeated habits yet`: no clusters (one finding creates one). `none detected — clean run`: no smell fired; `no sizable tool outputs`: no polluters; `no carried tool outputs in the current window`: no prior output to attribute. No nudge row may mean nudges are disabled or no threshold fired. `no instruction/config/model/mcp changes recorded in this session`: no mutation was logged; other changes may be unrecorded. `no traces yet — run an opencode session with the plugin loaded`: no sessions are listed. This list is not exhaustive; project, loading, and error placeholders are omitted.
+**Click:** `no steps recorded`: no waterfall steps; `no data`: no routing rows; `no per-turn spend recorded yet`: no stored per-turn pair rows for the sessions in scope, which happens before the metric snapshots have been computed; `no repeated habits yet`: no clusters (one finding creates one). `none detected — clean run`: no smell fired; `no sizable tool outputs`: no polluters; `no carried tool outputs in the current window`: no prior output to attribute. No nudge row may mean nudges are disabled or no threshold fired. `no instruction/config/model/mcp changes recorded in this session`: no mutation was logged; other changes may be unrecorded. `no traces yet — run an opencode session with the plugin loaded`: no sessions are listed. `no revert history`: no committed revert was recorded for the sessions in scope, so there is no reverted spend to show; it does not mean no work was ever wasted, because the database holds no revert rows until OpenCode reports one. This list is not exhaustive; project, loading, and error placeholders are omitted.
 
 **Rule and source:** `waterfall()`, `renderMain()`, `renderOverview()`, `applyRoute()`, and `renderSidebar()` in `src/presentation/pages/ui.ts` render these strings when their step, smell, polluter, blame, nudge, mutation, routing, trap, or session lists are empty; `renderOverview()` renders `no per-turn spend recorded yet` when `perTurnSpend` is empty. `resolvePairing()` in `src/domain/rules/routing.ts` drops sessions without a model; `clusterTraps()` in `src/domain/rules/traps.ts` creates a cluster for any smell finding. `BuildOverviewUseCase.execute()` in `src/application/use-cases/overview.ts` analyzes at most 60 recent sessions; `SqliteTraceRepository.listSessions()` in `src/infrastructure/db/sqlite-trace-repository.ts` returns at most 500, and `renderOverview()` in `src/presentation/pages/ui.ts` displays 24 heatmap cells.
 
@@ -234,9 +234,79 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
 
 **Hover:** The time TokenTrail first stored the session, not a verified session start.
 
-**Click:** The chart's x-axis is `first observed activity`: the moment TokenTrail first stored the session, which is not necessarily when the session started. The charts put one dot per session in that order, and the first and last date sit under the axis. A first step earlier than the stored observation time is flagged as a start-time anomaly, drawn as a warning dot, and left out of the before/after cohorts. A session first seen after installation can still land on the wrong side of a marker if no earlier event was stored. Read the axis as first observed activity, never as session start.
+**Click:** The chart's x-axis is `first observed activity`: the moment TokenTrail first stored the session, which is not necessarily when the session started. At session granularity the charts put one dot per session in that order, and the first and last date sit under the axis; at day or week granularity one dot stands for one UTC day or week of first observed activity, on a date axis, and the date under the axis is the UTC date the bucket is keyed by. A first step earlier than the stored observation time is flagged as a start-time anomaly, drawn as a warning dot, and left out of the before/after cohorts. A session first seen after installation can still land on the wrong side of a marker if no earlier event was stored. Read the axis as first observed activity, never as session start.
 
 **Rule and source:** `sessions.time_created` is the chart time, stored as `first_observed_at` in `metric_snapshots` and returned as `firstObservedAt` on each point of `MetricsSeries` in `src/application/use-cases/metrics.ts`; `measureSession()` in `src/domain/rules/metrics.ts` sets `startTimeAnomaly` when the first turn's `timeStarted` precedes it. `SqliteTraceRepository.upsertSession()` in `src/infrastructure/db/sqlite-trace-repository.ts` does not update `time_created` on conflict, and `OpencodeV2Ingestion.sessionOutcome()` in `src/infrastructure/opencode/ingestion.ts` may create the session row from a later event. The metrics page draws this label as the x-axis caption through `expl("first_observed", ...)` in `src/presentation/pages/ui.ts`.
+
+### Granularity
+
+**Label:** `granularity`
+
+**Hover:** What one dot on the charts stands for: one session, one UTC day, or one UTC week.
+
+**Click:** The granularity control chooses what one dot on each chart stands for. `session` draws one dot per stored session, in the order the sessions were first observed, and the axis is an ordered list of sessions rather than a time scale: the stored history spans a day or two, so a time-proportional axis would stack every dot on the same pixel. `day` draws one dot per UTC calendar day, and `week` one dot per UTC week starting on Monday; both use a real date axis. A day or week bucket groups the sessions first observed in it and sums their counts and tokens. The bucket's cost is a mean over the sessions whose cost is resolved, and the page reports how many sessions were left out because their cost was unresolved. A bucket also counts the sessions of that bucket that were left out because they are incomplete, and the bucket table shows that count per bucket; the scope line above the charts shows the project's own incomplete count. The buckets are computed in UTC, so two readers of the same series see the same buckets, and the date under the axis is the UTC date the bucket is keyed by: the day for a daily bucket, the Monday for a weekly one. That date can be a day earlier than the reader's own clock shows, and it is the same date the bucket table below the charts lists.
+
+**Rule and source:** `MetricsController.get()` in `src/presentation/controllers/metrics-controller.ts` accepts `session`, `day` and `week` and answers `400` for anything else; an empty value means `session`. `dayBucket()` and `weekBucket()` in `src/domain/rules/rollup.ts` compute the UTC bucket of a `first_observed_at`; `rollupSeries()` in the same file groups the complete snapshots and applies the rollup rules. `BuildMetricsUseCase.execute()` in `src/application/use-cases/metrics.ts` reads the child rows and returns the buckets as `buckets`. The metrics page draws the control in `renderMetrics()` in `src/presentation/pages/ui.ts`, and the axis label comes from `axisDate()` and `utcDayLabel()` in the same file, which print a bucket's key as a UTC date.
+
+### Top-origin share of billed input
+
+**Label:** `top-origin share of billed input`
+
+**Hover:** An estimate of how much of the last 9 steps' billed input traces back to one earlier tool output.
+
+**Click:** This chart plots the largest Context Blame share of each session or bucket. The share is an estimate over the last 9 steps of the current context segment, the steps after the most recent history rewrite if there was one: each tool output's saved text is estimated at a quarter of its character count and multiplied by the later steps that still carry it, and the denominator is the billed prompt input (uncached plus cached) of that window. It is not a lifetime bill and not the session's whole spend: only the current segment's last 9 steps are counted. The estimate is capped by the 80,000-character stored-output limit, so a tool that returned more text than that is undercounted. A session with no eligible billed input has no share, and the chart draws it as unavailable rather than as zero. The share says where recent input came from; it does not say the output was unnecessary.
+
+**Rule and source:** `computeBlame()` in `src/domain/rules/blame.ts` uses `BLAME_WINDOW_DEFAULT = 9` and `segment.turns.slice(-windowSize)` of the last segment from `splitSegments()` in `src/domain/rules/delta.ts`; billed input is `turn.tokens.input + turn.tokens.cacheRead`, and output size is estimated with `Math.ceil((call.outputText?.length ?? 0) / 4)`. `measureSession()` in `src/domain/rules/metrics.ts` stores the top share capped at 1 with `blameWindowSteps`, and `rollupSeries()` in `src/domain/rules/rollup.ts` averages the share across the non-null shares of a bucket. `MAX_OUTPUT_CHARS = 80_000` and `truncate()` in `src/infrastructure/db/sqlite-trace-repository.ts` cap the saved tool text.
+
+### Nudge count
+
+**Label:** `nudge count`
+
+**Hover:** How many live nudges the session recorded; unavailable when nudges were off or their setting is unknown.
+
+**Click:** A nudge is a short instruction TokenTrail injected after a watched tool-use pattern. This chart counts the nudge rows of each session, or of each day or week bucket. The count is unavailable, not zero, when the scope's runs had nudges disabled, when the setting differed between runs, or when no run recorded its setting: an empty nudge table then means "nudges were off", not "the agent never needed one". A nudge is not a success: the count says how often the threshold fired, not whether the model followed the instruction or the instruction helped. The removal attempt at the end of a run is recorded whether or not it succeeded.
+
+**Rule and source:** `effectiveNudgesEnabled()` in `src/domain/rules/metrics.ts` returns true or false only when every run agrees and every setting is known, and null otherwise. `measureSession()` in the same file counts the nudge rows and the eligible ones (those whose `removed_at` records an end event). `rollupSeries()` in `src/domain/rules/rollup.ts` sums the counts across a bucket and returns null for the count when the bucket's setting is false, mixed or unknown. `options.nudges: false` skips `NudgeEngine` in `src/composition/container.ts`.
+
+### Reverted / wasted burn
+
+**Label:** `reverted / wasted burn`
+
+**Hover:** The turn cost of the steps a committed revert rolled back; empty until a revert exists.
+
+**Click:** This chart plots the turn cost of the steps after the latest committed revert's target, the message history the revert restored. Staged reverts are ignored, and the figure is turn cost only: auxiliary and compaction cost are excluded. Until a revert row exists in scope the chart shows `no revert history` instead of a line at zero: a flat zero would read as evidence that no work was ever wasted, and the database records no reverts at all until OpenCode reports one. A revert whose target message is missing from the turns yields zero under the existing rule, so a zero can also mean "the target was not found".
+
+**Rule and source:** `AnalyzeSessionUseCase.revertedCost()` in `src/application/use-cases/analyze-session.ts` selects the last revert whose `kind === "committed"` and has a `toMessageID`, then sums the turn cost after that message; a missing target returns `0`. `measureSession()` in `src/domain/rules/metrics.ts` stores the revert count and the reverted cost, and the API returns `wastedCost` as null until a revert row exists. `rollupSeries()` in `src/domain/rules/rollup.ts` sums the counts of a bucket and keeps the cost null while the bucket has no revert.
+
+### Recurring-trap frequency
+
+**Label:** `recurring-trap frequency`
+
+**Hover:** How many distinct sessions and how many findings share one trap signature.
+
+**Click:** A trap signature is the recorded pattern behind a finding: a repeated shell command, a tool that returned a large output, or the single shared signature every cache cliff uses. This chart groups the scope by signature and reports two numbers for each: the number of distinct sessions that hit it, and the number of findings. The two are different questions: one session can hit the same signature many times, and every cache cliff collapses into one signature, so a large finding count on that row can still be a single kind of problem. The signature is shortened from tool or command evidence, so a match does not mean the inputs were identical.
+
+**Rule and source:** `signatureOf()` in `src/domain/rules/traps.ts` shortens context-bomb input summaries to 32 characters and thrash commands to 48 characters, and maps every cache cliff to `cache cliff`. `trapSignatures()` in `src/domain/rules/metrics.ts` writes the rows of a session, `clusterTraps()` in `src/domain/rules/traps.ts` groups findings across sessions and counts a distinct session once per cluster, and `rollupSeries()` in `src/domain/rules/rollup.ts` groups the stored rows of a bucket by signature with the findings and the distinct sessions counted separately.
+
+### Spend share by agent/model pair
+
+**Label:** `spend share by agent/model pair`
+
+**Hover:** Each turn's cost billed to the pair that turn ran on, as a share of the scope's turn cost.
+
+**Click:** This chart groups spend by the agent, provider and model each turn actually ran on, and plots each pair's share of the scope's turn cost. It is a per-turn attribution: a session that switched models appears on more than one pair, and its spend is split across the pairs it used. The across-sessions routing table is the other attribution and bills a whole session to the pair of its latest turn, so the two views can disagree and can even have different totals. Neither is a quality measure, a price comparison, or a tier taxonomy. A pair's share is unknown rather than zero when the scope has no turn cost at all, and it is a share of what was recorded, not a whole-project bill.
+
+**Rule and source:** `spendByPair()` in `src/domain/rules/metrics.ts` groups the stored turns by agent, provider and model, using `build` for a missing agent and `unknown` for a missing provider or model. `routingTable()` in `src/domain/rules/routing.ts` is the whole-session attribution: it bills a session's entire cost to the pair of the session's latest turn. `rollupSeries()` in `src/domain/rules/rollup.ts` groups the stored per-turn pair rows of a bucket and computes each pair's share of the bucket's turn cost, which is null on a zero denominator.
+
+### Per-step token composition
+
+**Label:** `per-step token composition`
+
+**Hover:** One band per step, split into cached input, uncached input and output plus reasoning.
+
+**Click:** This chart is a per-step token composition, not a call-stack flame graph. Each horizontal band is one stored step of the session, and its width is proportional to that step's tokens. The band is split into three parts: cached input, uncached input, and output plus reasoning. It answers two questions at once: how much of each step's prompt was reused from the provider's cache, and where the output spikes are. The numbers come from the stored per-turn token counts, so they are the provider's reported usage, not estimates; cache-write tokens are not a stored column and are not drawn. The chart draws the 200 most recent steps of the session: a longer session leaves the earlier steps out and counts them under the chart, so the drawing area keeps a fixed height and a long session draws thin bands instead of a taller chart. The scale is over the steps that are drawn. A step with no recorded tokens is drawn as a hairline rather than as zero width. Nothing here is a call stack: the bands are steps, in order, not nested frames.
+
+**Rule and source:** the bands are drawn from `turn.tokens.input`, `turn.tokens.cacheRead`, `turn.tokens.output` and `turn.tokens.reasoning`, the stored per-turn token counts of the session's trace. `TokenUsage` in `src/domain/entities/trace.ts` keeps output and reasoning separate and has a `cacheWrite` field, but `turns` has no `cache_write_tokens` column: the value lives only inside `tokens_json`, so it is not drawn. The chart is rendered by `flameSvg()` in `src/presentation/pages/ui.ts` from the `a.delta.segments` the analysis returns; the row budget and the fixed drawing height are the `maxRows` and `maxInnerH` constants in the same function, and the steps left out are counted in the note under the chart.
 
 ## Copy map
 
@@ -343,9 +413,9 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
     "explain": "The current page has no separate complete/in-progress badge; `success` is a routing-row percentage. It counts only sessions with a recorded successful or failed outcome; in-progress and interrupted sessions are excluded. The UI shows `—` when no session in that row has either outcome, meaning unknown rather than no successes. Check individual sessions before comparing the percentage, because a displayed rate can omit unfinished work. It does not predict how those sessions will end."
   },
   "empty_state": {
-    "label": "no steps recorded / no data / no per-turn spend recorded yet / no repeated habits yet / none detected — clean run / no sizable tool outputs / no carried tool outputs in the current window / none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false) / no instruction/config/model/mcp changes recorded in this session / no traces yet — run an opencode session with the plugin loaded",
+    "label": "no steps recorded / no data / no per-turn spend recorded yet / no repeated habits yet / none detected — clean run / no sizable tool outputs / no carried tool outputs in the current window / none — the agent stayed out of trouble (or nudges are disabled via options.nudges=false) / no instruction/config/model/mcp changes recorded in this session / no traces yet — run an opencode session with the plugin loaded / no revert history",
     "tooltip": "An empty panel has no rows to show; check the panel before reading the blank as zero activity.",
-    "explain": "`no steps recorded`: no waterfall steps; `no data`: no routing rows; `no per-turn spend recorded yet`: no stored per-turn pair rows for the sessions in scope, which happens before the metric snapshots have been computed; `no repeated habits yet`: no clusters (one finding creates one). `none detected — clean run`: no smell fired; `no sizable tool outputs`: no polluters; `no carried tool outputs in the current window`: no prior output to attribute. No nudge row may mean nudges are disabled or no threshold fired. `no instruction/config/model/mcp changes recorded in this session`: no mutation was logged; other changes may be unrecorded. `no traces yet — run an opencode session with the plugin loaded`: no sessions are listed. This list is not exhaustive; project, loading, and error placeholders are omitted."
+    "explain": "`no steps recorded`: no waterfall steps; `no data`: no routing rows; `no per-turn spend recorded yet`: no stored per-turn pair rows for the sessions in scope, which happens before the metric snapshots have been computed; `no repeated habits yet`: no clusters (one finding creates one). `none detected — clean run`: no smell fired; `no sizable tool outputs`: no polluters; `no carried tool outputs in the current window`: no prior output to attribute. No nudge row may mean nudges are disabled or no threshold fired. `no instruction/config/model/mcp changes recorded in this session`: no mutation was logged; other changes may be unrecorded. `no traces yet — run an opencode session with the plugin loaded`: no sessions are listed. `no revert history`: no committed revert was recorded for the sessions in scope, so there is no reverted spend to show; it does not mean no work was ever wasted, because the database holds no revert rows until OpenCode reports one. This list is not exhaustive; project, loading, and error placeholders are omitted."
   },
   "rule_marker": {
     "label": "rule marker",
@@ -360,7 +430,42 @@ These strings explain TokenTrail labels to the person reading the local OpenCode
   "first_observed": {
     "label": "first observed activity",
     "tooltip": "The time TokenTrail first stored the session, not a verified session start.",
-    "explain": "The chart's x-axis is `first observed activity`: the moment TokenTrail first stored the session, which is not necessarily when the session started. The charts put one dot per session in that order, and the first and last date sit under the axis. A first step earlier than the stored observation time is flagged as a start-time anomaly, drawn as a warning dot, and left out of the before/after cohorts. A session first seen after installation can still land on the wrong side of a marker if no earlier event was stored. Read the axis as first observed activity, never as session start."
+    "explain": "The chart's x-axis is `first observed activity`: the moment TokenTrail first stored the session, which is not necessarily when the session started. At session granularity the charts put one dot per session in that order, and the first and last date sit under the axis; at day or week granularity one dot stands for one UTC day or week of first observed activity, on a date axis, and the date under the axis is the UTC date the bucket is keyed by. A first step earlier than the stored observation time is flagged as a start-time anomaly, drawn as a warning dot, and left out of the before/after cohorts. A session first seen after installation can still land on the wrong side of a marker if no earlier event was stored. Read the axis as first observed activity, never as session start."
+  },
+  "granularity": {
+    "label": "granularity",
+    "tooltip": "What one dot on the charts stands for: one session, one UTC day, or one UTC week.",
+    "explain": "The granularity control chooses what one dot on each chart stands for. `session` draws one dot per stored session, in the order the sessions were first observed, and the axis is an ordered list of sessions rather than a time scale: the stored history spans a day or two, so a time-proportional axis would stack every dot on the same pixel. `day` draws one dot per UTC calendar day, and `week` one dot per UTC week starting on Monday; both use a real date axis. A day or week bucket groups the sessions first observed in it and sums their counts and tokens. The bucket's cost is a mean over the sessions whose cost is resolved, and the page reports how many sessions were left out because their cost was unresolved. A bucket also counts the sessions of that bucket that were left out because they are incomplete, and the bucket table shows that count per bucket; the scope line above the charts shows the project's own incomplete count. The buckets are computed in UTC, so two readers of the same series see the same buckets, and the date under the axis is the UTC date the bucket is keyed by: the day for a daily bucket, the Monday for a weekly one. That date can be a day earlier than the reader's own clock shows, and it is the same date the bucket table below the charts lists."
+  },
+  "blame_share": {
+    "label": "top-origin share of billed input",
+    "tooltip": "An estimate of how much of the last 9 steps' billed input traces back to one earlier tool output.",
+    "explain": "This chart plots the largest Context Blame share of each session or bucket. The share is an estimate over the last 9 steps of the current context segment, the steps after the most recent history rewrite if there was one: each tool output's saved text is estimated at a quarter of its character count and multiplied by the later steps that still carry it, and the denominator is the billed prompt input (uncached plus cached) of that window. It is not a lifetime bill and not the session's whole spend: only the current segment's last 9 steps are counted. The estimate is capped by the 80,000-character stored-output limit, so a tool that returned more text than that is undercounted. A session with no eligible billed input has no share, and the chart draws it as unavailable rather than as zero. The share says where recent input came from; it does not say the output was unnecessary."
+  },
+  "nudge_count": {
+    "label": "nudge count",
+    "tooltip": "How many live nudges the session recorded; unavailable when nudges were off or their setting is unknown.",
+    "explain": "A nudge is a short instruction TokenTrail injected after a watched tool-use pattern. This chart counts the nudge rows of each session, or of each day or week bucket. The count is unavailable, not zero, when the scope's runs had nudges disabled, when the setting differed between runs, or when no run recorded its setting: an empty nudge table then means \"nudges were off\", not \"the agent never needed one\". A nudge is not a success: the count says how often the threshold fired, not whether the model followed the instruction or the instruction helped. The removal attempt at the end of a run is recorded whether or not it succeeded."
+  },
+  "reverted_burn": {
+    "label": "reverted / wasted burn",
+    "tooltip": "The turn cost of the steps a committed revert rolled back; empty until a revert exists.",
+    "explain": "This chart plots the turn cost of the steps after the latest committed revert's target, the message history the revert restored. Staged reverts are ignored, and the figure is turn cost only: auxiliary and compaction cost are excluded. Until a revert row exists in scope the chart shows `no revert history` instead of a line at zero: a flat zero would read as evidence that no work was ever wasted, and the database records no reverts at all until OpenCode reports one. A revert whose target message is missing from the turns yields zero under the existing rule, so a zero can also mean \"the target was not found\"."
+  },
+  "trap_frequency": {
+    "label": "recurring-trap frequency",
+    "tooltip": "How many distinct sessions and how many findings share one trap signature.",
+    "explain": "A trap signature is the recorded pattern behind a finding: a repeated shell command, a tool that returned a large output, or the single shared signature every cache cliff uses. This chart groups the scope by signature and reports two numbers for each: the number of distinct sessions that hit it, and the number of findings. The two are different questions: one session can hit the same signature many times, and every cache cliff collapses into one signature, so a large finding count on that row can still be a single kind of problem. The signature is shortened from tool or command evidence, so a match does not mean the inputs were identical."
+  },
+  "spend_share": {
+    "label": "spend share by agent/model pair",
+    "tooltip": "Each turn's cost billed to the pair that turn ran on, as a share of the scope's turn cost.",
+    "explain": "This chart groups spend by the agent, provider and model each turn actually ran on, and plots each pair's share of the scope's turn cost. It is a per-turn attribution: a session that switched models appears on more than one pair, and its spend is split across the pairs it used. The across-sessions routing table is the other attribution and bills a whole session to the pair of its latest turn, so the two views can disagree and can even have different totals. Neither is a quality measure, a price comparison, or a tier taxonomy. A pair's share is unknown rather than zero when the scope has no turn cost at all, and it is a share of what was recorded, not a whole-project bill."
+  },
+  "flame_composition": {
+    "label": "per-step token composition",
+    "tooltip": "One band per step, split into cached input, uncached input and output plus reasoning.",
+    "explain": "This chart is a per-step token composition, not a call-stack flame graph. Each horizontal band is one stored step of the session, and its width is proportional to that step's tokens. The band is split into three parts: cached input, uncached input, and output plus reasoning. It answers two questions at once: how much of each step's prompt was reused from the provider's cache, and where the output spikes are. The numbers come from the stored per-turn token counts, so they are the provider's reported usage, not estimates; cache-write tokens are not a stored column and are not drawn. The chart draws the 200 most recent steps of the session: a longer session leaves the earlier steps out and counts them under the chart, so the drawing area keeps a fixed height and a long session draws thin bands instead of a taller chart. The scale is over the steps that are drawn. A step with no recorded tokens is drawn as a hairline rather than as zero width. Nothing here is a call stack: the bands are steps, in order, not nested frames."
   }
 }
 ```

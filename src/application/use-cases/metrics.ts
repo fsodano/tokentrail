@@ -9,6 +9,7 @@ import type { TraceRepository } from "../ports/trace-repository.ts"
 import type { MetricSnapshot, RuleMarker, SpendPairRow, TrapSignatureRow } from "../../domain/entities/metrics.ts"
 import { METRIC_DEFINITION_VERSION } from "../../domain/entities/metrics.ts"
 import { measureSession, spendByPair, tokenMeasures, trapSignatures } from "../../domain/rules/metrics.ts"
+import { rollupSeries, type RollupPoint } from "../../domain/rules/rollup.ts"
 
 /** How many sessions one backfill page holds. */
 export const METRICS_BACKFILL_PAGE = 200
@@ -39,7 +40,13 @@ export type SnapshotMetrics = {
     wastedCost: number | null
   }
   traps: { kind: string; signature: string; occurrences: number; sessionCount: number }[]
-  spendByPair: { agent: string; providerID: string; modelID: string; turnCost: number; share: number | null }[]
+  spendByPair: {
+    agent: string
+    providerID: string
+    modelID: string
+    turnCost: number
+    share: number | null
+  }[]
 }
 
 export type SessionPoint = {
@@ -92,16 +99,27 @@ export type MetricsComparison = {
   excludedStartTimeAnomalies: number
 }
 
+/** The granularity of a series: one point per session, per day, or per week. */
+export type MetricsGranularity = "session" | "day" | "week"
+
 export type MetricsSeries = {
   scope: { directory: string }
-  granularity: "session"
+  granularity: MetricsGranularity
   historyStart: number | null
   through: number
   pointCount: number
   sessionCount: number
   excludedIncompleteSessions: number
   excludedStartTimeAnomalies: number
+  /** One point per session. Empty when the granularity is `day` or `week`. */
   series: SessionPoint[]
+  /**
+   * One point per day or week bucket, in UTC.
+   *
+   * Empty when the granularity is `session`: the session points are the
+   * series then.
+   */
+  buckets: RollupPoint[]
   markers: MarkerView[]
   comparison: MetricsComparison | null
 }
@@ -111,8 +129,8 @@ export interface BuildMetrics {
   refresh(sessionID: string): Promise<MetricSnapshot | undefined>
   /** Refresh every stored session, paged by keyset. */
   refreshAll(): Promise<number>
-  /** The session series of a directory. */
-  execute(request: { directory: string; markerId?: string }): Promise<MetricsSeries>
+  /** The series of a directory, at the requested granularity. */
+  execute(request: { directory: string; markerId?: string; granularity?: MetricsGranularity }): Promise<MetricsSeries>
 }
 
 export interface RecordRuleMarker {
@@ -240,13 +258,22 @@ export class BuildMetricsUseCase implements BuildMetrics {
   }
 
   /**
-   * The session series of a directory.
+   * The series of a directory, at the requested granularity.
    *
-   * The series holds one point per stored session, complete or not: an
-   * incomplete session is excluded from the marker cohorts but stays visible,
-   * so a reader can see that a session happened without pretending it ended.
+   * At `session` granularity the series holds one point per stored session,
+   * complete or not: an incomplete session is excluded from the marker
+   * cohorts but stays visible, so a reader can see that a session happened
+   * without pretending it ended.
+   *
+   * At `day` or `week` granularity the series holds one point per UTC bucket
+   * of the first-observed activity, derived from the complete snapshots.
    */
-  async execute(request: { directory: string; markerId?: string }): Promise<MetricsSeries> {
+  async execute(request: {
+    directory: string
+    markerId?: string
+    granularity?: MetricsGranularity
+  }): Promise<MetricsSeries> {
+    const granularity = request.granularity ?? "session"
     const snapshots = await this.repo.listMetricSnapshots(request.directory)
     const markers = await this.repo.listRuleMarkers(request.directory)
 
@@ -260,16 +287,36 @@ export class BuildMetricsUseCase implements BuildMetrics {
 
     const comparison = request.markerId ? this.compare(request.markerId, markers, complete) : null
 
+    // The daily and weekly buckets come from the stored snapshots, in UTC.
+    // The child rows are read once for the whole scope: a bucket needs the
+    // trap signatures and the per-turn pairs of the sessions it holds.
+    let buckets: RollupPoint[] = []
+    if (granularity !== "session") {
+      const trapsBySession = new Map<string, TrapSignatureRow[]>()
+      const pairsBySession = new Map<string, SpendPairRow[]>()
+      for (const snapshot of snapshots) {
+        trapsBySession.set(snapshot.sessionID, await this.repo.listTrapSignatures(snapshot.sessionID))
+        pairsBySession.set(snapshot.sessionID, await this.repo.listSpendPairs(snapshot.sessionID))
+      }
+      buckets = rollupSeries({
+        granularity,
+        snapshots,
+        trapsBySession,
+        pairsBySession,
+      })
+    }
+
     return {
       scope: { directory: request.directory },
-      granularity: "session",
+      granularity,
       historyStart: series.length ? Math.min(...series.map((p) => p.firstObservedAt)) : null,
       through: series.length ? Math.max(...series.map((p) => p.lastActivityAt)) : Date.now(),
-      pointCount: series.length,
+      pointCount: granularity === "session" ? series.length : buckets.length,
       sessionCount: complete.length,
       excludedIncompleteSessions: excludedIncomplete,
       excludedStartTimeAnomalies: excludedAnomalies,
-      series,
+      series: granularity === "session" ? series : [],
+      buckets,
       markers: markers.map((m) => ({ markerID: m.markerID, ruleLabel: m.ruleLabel, markedAt: m.markedAt })),
       comparison,
     }
@@ -321,7 +368,9 @@ export class BuildMetricsUseCase implements BuildMetrics {
           wastedCost: snapshot.revertCount > 0 ? snapshot.revertedCost : null,
         },
         // A trap signature's session count is 1 inside one session's snapshot;
-        // the distinct-session count belongs to the cross-session view.
+        // the distinct-session count belongs to the cross-session view. A
+        // client that groups the whole series counts the sessions itself:
+        // one point is one session.
         traps: traps.map((t) => ({
           kind: t.kind,
           signature: t.signature,

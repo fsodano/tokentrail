@@ -51,8 +51,48 @@ function embeddedCopyMap(): Record<string, { label: string; tooltip: string; exp
   throw new Error(`unbalanced braces in ${name}`)
 }
 
+/**
+ * The date an axis label names.
+ *
+ * A bucket prints its own UTC date. A session prints the local date of the
+ * moment it was first observed, which is a real instant and not a bucket
+ * edge.
+ */
+function axisDateIn(tz: string, point: unknown): string {
+  const src = [
+    extractFunction("utcDayLabel"),
+    extractFunction("axisDate"),
+    `function dayStamp(ts) { return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" }); }`,
+  ].join("\n")
+  const fn = new Function("point", `process.env.TZ = ${JSON.stringify(tz)};\n${src}\nreturn axisDate(point);`)
+  return fn(point) as string
+}
+
 /** What the inline router returns: a view kind and, for some views, its id. */
 type Route = { kind: string; id?: string; key?: string }
+
+/**
+ * Run the page's per-step composition chart against a synthetic session.
+ *
+ * The chart is one function inside the inline script, so it is cut out by
+ * name and run with the few helpers it needs. The step count is the argument:
+ * the cap has to hold for the longest session in the database, not only for
+ * a short one.
+ */
+function flameFor(steps: number): string {
+  const src = [
+    extractFunction("flameSvg"),
+    `function esc(s) { return s == null ? "" : String(s); }`,
+    `function fmt(n) { return Math.round(n).toLocaleString("en-US"); }`,
+    `function expl(key, html) { return html; }`,
+  ].join("\n")
+  const fn = new Function("a", `${src}\nreturn flameSvg(a);`)
+  const turns = Array.from({ length: steps }, () => ({
+    tokens: { input: 100, cacheRead: 1000, output: 10, reasoning: 5 },
+  }))
+  const a = { session: { parentID: undefined }, delta: { segments: [{ turns }] } }
+  return fn(a) as string
+}
 
 type Harness = {
   calls: string[]
@@ -171,7 +211,9 @@ describe("the inline router", () => {
 describe("the metrics view is reachable", () => {
   test("the page ships a metrics tab that points at the metrics route", () => {
     expect(UI_HTML).toContain('data-tab="metrics"')
-    expect(UI_HTML).toContain(">metrics</a>")
+    // The label is capitalised: the other two tabs are lowercase because
+    // they read as places, and this one is the tab a reader looks for.
+    expect(UI_HTML).toContain(">Metrics</a>")
   })
 
   test("the tab strip sits outside the header's button container", () => {
@@ -309,11 +351,150 @@ describe("the metrics view keeps the promises the proposal makes", () => {
     expect(UI_HTML).toContain("t.totalTurnTokens != null ? t.totalTurnTokens : t.columnBackedTurnTokens")
   })
 
-  test("the granularity is session; day and week are not offered", () => {
-    expect(UI_HTML).toContain("granularity <b>session</b>")
-    // The API answers 400 for day and week, so the page must not offer them.
-    expect(UI_HTML).not.toContain('value="day"')
-    expect(UI_HTML).not.toContain('value="week"')
+  test("the granularity control offers session, day and week", () => {
+    // Slice 4 ships the day and weekly rollups, so the control offers all
+    // three and the scope line says which one is active.
+    expect(UI_HTML).toContain('id="mgran"')
+    expect(UI_HTML).toContain('<option value="session"')
+    expect(UI_HTML).toContain('<option value="day"')
+    expect(UI_HTML).toContain('<option value="week"')
+    expect(UI_HTML).toContain("granularity <b>' + esc(granularity) + '</b></span>")
+    // The label is an explainer, so the sheet's copy is reachable.
+    expect(UI_HTML).toContain('expl("granularity", "granularity", "granularity")')
+  })
+
+  test("the granularity control asks the API for the granularity it shows", () => {
+    // The page must not ask for the session series and then draw buckets of
+    // its own: the buckets come from the server, computed in UTC.
+    expect(UI_HTML).toContain('"&granularity=" + encodeURIComponent(state.metricsGranularity)')
+  })
+
+  test("the day and week charts use a date axis, the session chart does not", () => {
+    // The session axis is an ordered list of sessions, one slot each: the
+    // stored history spans a day or two, so a time-proportional axis would
+    // stack every dot on the same pixel. The buckets are real intervals, so
+    // they get a real axis.
+    expect(UI_HTML).toContain("timeAxis: granularity !== \"session\"")
+    expect(UI_HTML).toContain("var timeAxis = opts.timeAxis === true;")
+  })
+
+  test("the bucket axis label is the bucket's UTC date, not the reader's local date", () => {
+    // The defect: the axis label rendered the bucket's start (midnight UTC)
+    // in the reader's own timezone, so it printed the day before the bucket
+    // the table right below it lists.
+    const bucket = { bucketKey: "2026-12-06", firstObservedAt: Date.UTC(2026, 11, 6) }
+    // Buenos Aires is UTC-3: midnight UTC is the previous day there.
+    expect(axisDateIn("America/Buenos_Aires", bucket)).toBe("Dec 6")
+    expect(axisDateIn("Asia/Tokyo", bucket)).toBe("Dec 6")
+    expect(axisDateIn("UTC", bucket)).toBe("Dec 6")
+  })
+
+  test("a session's axis label is still the local date of its first observation", () => {
+    // A session's first-observed moment is a real instant, not a bucket
+    // edge, so it keeps the local rendering.
+    const session = { firstObservedAt: Date.UTC(2026, 11, 6, 15, 0, 0) }
+    expect(axisDateIn("America/Buenos_Aires", session)).toBe("Dec 6")
+    expect(axisDateIn("UTC", session)).toBe("Dec 6")
+  })
+
+  test("a bucket is drawn with the session charts, under the same measure names", () => {
+    // The server sends the bucket's measures under their own names. The page
+    // reshapes them, so one chart draws both granularities.
+    expect(UI_HTML).toContain("function bucketPoint(b)")
+    expect(UI_HTML).toContain("meanTotalCost: b.meanTotalCost")
+    expect(UI_HTML).toContain("totalCost: b.meanTotalCost")
+  })
+
+  test("the charts cover the rest of the catalogue", () => {
+    for (const title of [
+      "Total cost per session",
+      "Turn tokens per session",
+      "Cached-input ratio",
+      "Context bombs per session",
+      "Thrash loops per session",
+      "Cache cliffs per session",
+      "Top-origin share of billed input",
+      "Nudge count",
+      "Reverted / wasted burn",
+    ]) {
+      expect(UI_HTML).toContain(title)
+    }
+    // The bucket titles say what one dot is, so a reader never has to check
+    // the control to know.
+    expect(UI_HTML).toContain("Mean cost per bucket")
+    expect(UI_HTML).toContain("Recurring-trap frequency")
+    expect(UI_HTML).toContain("Spend share by agent/model pair")
+  })
+
+  test("the nudge count is unavailable, not zero, when the setting is unknown", () => {
+    // A count of zero would read as "the agent never needed a nudge".
+    expect(UI_HTML).toContain("n.enabled === true && n.count != null ? n.count : null")
+    expect(UI_HTML).toContain("unavailable when nudges were off or unknown")
+  })
+
+  test("the reverted burn shows no revert history until a revert exists", () => {
+    // The database holds no revert rows at all until OpenCode reports one.
+    // A flat zero line would read as "nothing was ever wasted".
+    expect(UI_HTML).toContain('expl("empty_state", "no revert history")')
+    expect(UI_HTML).toContain("r.count > 0 && r.wastedCost != null ? r.wastedCost : null")
+  })
+
+  test("the trap frequency counts the findings and the distinct sessions apart", () => {
+    expect(UI_HTML).toContain("function renderTrapFrequency(points)")
+    expect(UI_HTML).toContain("<th>sessions</th><th>findings</th>")
+  })
+
+  test("the spend share is labelled as the per-turn attribution", () => {
+    expect(UI_HTML).toContain("function renderSpendShare(points)")
+    expect(UI_HTML).toContain('expl("spend_share", "Spend share by agent/model pair")')
+  })
+
+  test("the session page draws a per-step token composition", () => {
+    expect(UI_HTML).toContain("function flameSvg(a)")
+    expect(UI_HTML).toContain('expl("flame_composition", "Per-step token composition")')
+    // The three parts of the band.
+    expect(UI_HTML).toContain("band-cached")
+    expect(UI_HTML).toContain("band-input")
+    expect(UI_HTML).toContain("band-output")
+    // And the copy says what it is not.
+    expect(UI_HTML).toContain("not a call stack")
+  })
+
+  test("the flame chart's height is capped, so a long session stays readable", () => {
+    // The cap has to hold for the longest session in the database, not just
+    // for a short one. The chart is run here against a synthetic session
+    // with 4,591 steps: the one the review measured.
+    const svg = flameFor(4591)
+    const viewBox = svg.match(/viewBox="0 0 (\d+) (\d+)"/)
+    expect(viewBox).not.toBeNull()
+    const height = Number(viewBox![2])
+    // The drawing area is 520 units and the padding is 30: the height cannot
+    // grow with the step count.
+    expect(height).toBeLessThanOrEqual(550)
+    // And the bands it draws stay countable: at most three parts per step.
+    const rects = svg.match(/<rect /g) ?? []
+    expect(rects.length).toBeLessThanOrEqual(3 * 200)
+    // The steps the chart leaves out are counted, never dropped silently.
+    expect(svg).toContain("4,391 earlier steps not drawn")
+  })
+
+  test("a short session draws every step", () => {
+    const svg = flameFor(12)
+    expect(svg).toContain("viewBox=\"0 0 520 ")
+    // No step is left out, so no note.
+    expect(svg).not.toContain("not drawn")
+    // One band per step, split into the three parts.
+    expect((svg.match(/<rect /g) ?? []).length).toBe(36)
+  })
+
+  test("the metrics view is reachable from the across-sessions page", () => {
+    // A reader who cannot find the charts will say they are missing.
+    expect(UI_HTML).toContain('data-tab="metrics">Metrics</a>')
+    expect(UI_HTML).toContain('a[data-tab]')
+  })
+
+  test("the metrics tab is capitalised", () => {
+    expect(UI_HTML).toContain('data-tab="metrics">Metrics</a>')
   })
 
   test("the start-time anomaly is a muted warning, not a hidden point", () => {

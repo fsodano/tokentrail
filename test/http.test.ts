@@ -173,8 +173,25 @@ describe("the metrics API over HTTP", () => {
     expect((await get(`/api/metrics?directory=${encodeURIComponent("/nope")}`)).status).toBe(404)
   })
 
+  test("the day and week granularities answer with buckets", async () => {
+    for (const granularity of ["day", "week"]) {
+      const response = await get(
+        `/api/metrics?directory=${encodeURIComponent("/work/tokentrail")}&granularity=${granularity}`,
+      )
+      expect(response.status).toBe(200)
+      const body = JSON.parse(response.body)
+      expect(body.granularity).toBe(granularity)
+      // The session points and the buckets are alternatives: a bucket series
+      // carries no session points.
+      expect(body.series).toEqual([])
+      expect(Array.isArray(body.buckets)).toBe(true)
+    }
+  })
+
   test("an unsupported granularity is a bad request", async () => {
-    const response = await get(`/api/metrics?directory=${encodeURIComponent("/work/tokentrail")}&granularity=day`)
+    const response = await get(
+      `/api/metrics?directory=${encodeURIComponent("/work/tokentrail")}&granularity=hour`,
+    )
     expect(response.status).toBe(400)
   })
 

@@ -35,7 +35,7 @@ export class MetricsController implements Controller {
   }
 
   /**
-   * `GET /api/metrics?directory=<raw directory>&markerId=<optional>`.
+   * `GET /api/metrics?directory=<raw directory>&markerId=<optional>&granularity=<optional>`.
    *
    * The directory is the raw `sessions.directory` value: not the UI's hashed
    * `projectKey()` and not a `project_id` fallback.
@@ -44,9 +44,16 @@ export class MetricsController implements Controller {
     const directory = request.query.get("directory")
     if (!directory) return badRequest("directory required")
 
-    const granularity = request.query.get("granularity")
-    if (granularity && granularity !== "session") {
-      return badRequest(`granularity "${granularity}" is not supported yet; only "session" is`)
+    // The granularity names the x-axis: one point per session, per UTC day
+    // or per UTC week. Anything else is a bad request, because a silently
+    // substituted axis would mislabel every point on it. An empty value
+    // means "no choice", which is the session series.
+    const requested = request.query.get("granularity")
+    const granularity = requested ? requested : "session"
+    if (granularity !== "session" && granularity !== "day" && granularity !== "week") {
+      return badRequest(
+        `granularity "${granularity}" is not supported; use "session", "day" or "week"`,
+      )
     }
 
     const known = await this.repo.listKnownDirectories()
@@ -61,7 +68,11 @@ export class MetricsController implements Controller {
       }
     }
 
-    const series = await this.buildMetrics.execute({ directory, ...(markerId ? { markerId } : {}) })
+    const series = await this.buildMetrics.execute({
+      directory,
+      granularity,
+      ...(markerId ? { markerId } : {}),
+    })
     return ok(series)
   }
 
