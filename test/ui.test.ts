@@ -229,6 +229,20 @@ describe("the route table is injected", () => {
   })
 })
 
+describe("the page's inline script", () => {
+  // The page is one template string with an inline script, so a stray quote
+  // in a copy string can break the whole page: the script fails to parse and
+  // nothing renders. The string assertions above cannot see that; parsing
+  // the script can.
+  test("the script parses, so the page runs at all", () => {
+    const scripts = [...UI_HTML.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "")
+    const app = scripts.find((s) => s.includes("routeFromLocation"))
+    expect(app).toBeDefined()
+    // `new Function` parses the body without running it.
+    expect(() => new Function(app!)).not.toThrow()
+  })
+})
+
 // The issue explainer: the sheet in docs/ is the source of truth for the
 // wording, and the page embeds the same copy as JSON. These assertions read
 // the shipped script; they cannot prove how the browser places the tip or
@@ -265,7 +279,7 @@ describe("the issue explainer copy", () => {
     // every key quoted, no trailing comma, no comment: JSON.parse is the
     // check, and it has to accept the block as it stands in the sheet
     const map = sheetCopyMap()
-    expect(Object.keys(map).length).toBe(24)
+    expect(Object.keys(map).length).toBe(31)
     for (const [key, entry] of Object.entries(map)) {
       expect(typeof entry.label).toBe("string")
       expect(typeof entry.tooltip).toBe("string")

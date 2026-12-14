@@ -46,6 +46,8 @@ shell: cat big.log  →  est 12,819 tokens × 5 later steps = 64,095 cumulative 
 
 **Across sessions** (utopia pillars 2+3, across-session half) — the dashboard tab clusters recurring token traps across sessions ("thrash loop around `sh failing.sh`, 7 sessions"), aggregates observed spend per agent+model, and renders a per-session smell heatmap. The routing table decomposes cost per step into **context per step** and **price per token**, and gives each its own note, because a pairing that sends more context at the same price is not a pricing problem: "price per token is 3.1x this agent's cheapest paid tier" means the model is the expensive part, "cost here is driven by context (247,728 tokens per step against 108,178 typical), not by price" means the context is. Rows are grouped by the session's latest turn's agent and model.
 
+**Metrics** — the third tab shows one project's measures over time. A **granularity** control picks what one dot on each chart stands for: one session, one UTC day, or one UTC week. The charts are total cost, turn tokens, the cached-input ratio, the three smell counts, the top-origin share of billed input, the nudge count, reverted burn, and — as tables — the recurring-trap frequency and the per-turn spend share by agent/model pair. The x-axis is **first observed activity**, the moment TokenTrail first stored the session, never a verified session start. A **rule marker** records the time you say project guidance took effect; it is your declaration, not a verified change, and the before/after card it produces is labelled *descriptive only*. An unavailable measure is drawn as unavailable, never as zero: a session with no turns, nudges that were disabled, and a project with no revert rows all say so.
+
 **`npx tokentrail`** — offline dark viewer for `~/.tokentrail/traces.db` when OpenCode isn't running.
 
 ## Canonical URLs
@@ -55,9 +57,10 @@ Every session, project and view has a link you can open, copy or share. The dash
 | URL | Shows |
 | --- | --- |
 | `http://localhost:4319/` | the newest session (the path rewrites itself to that session's link) |
-| `http://localhost:4319/session/<sessionID>` | one session: waterfall, smells, polluters, blame |
+| `http://localhost:4319/session/<sessionID>` | one session: waterfall, smells, polluters, blame, per-step token composition |
 | `http://localhost:4319/project/<projectKey>` | one project: its spend and its sessions |
 | `http://localhost:4319/overview` | the across-sessions dashboard |
+| `http://localhost:4319/metrics` | the metrics view: one project's measures over time, per session, per day or per week |
 
 A project is the working directory a session ran in. Its key is the directory's last segment plus a short digest of the full path (`tokentrail-2572ab73`), so it stays readable and two projects with the same name stay apart. The key is stable across restarts.
 
@@ -86,6 +89,8 @@ The JSON API hands out the same links, so a client never has to know the path sh
 ```
 
 `GET /api/sessions/<sessionID>` returns the session's own `path`/`url` and its project link; `GET /api/overview` returns the overview's `url` and a link per row; `GET /api/projects` lists every project with its sessions, spend and link.
+
+`GET /api/metrics?directory=<raw project directory>&granularity=session|day|week` returns one project's measures over time. The directory is the raw `sessions.directory` value, not the project's key. `session` (the default) returns one point per stored session; `day` and `week` return one point per UTC day or UTC week, grouped from the complete snapshots. `POST /api/metrics/markers` records a rule marker for a directory and answers `201`.
 
 
 

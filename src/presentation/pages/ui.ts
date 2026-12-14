@@ -267,6 +267,20 @@ export const UI_HTML = `<!doctype html>
   .mchart .pt.warn { fill: var(--amber); }
   .mchart .marker { stroke: var(--amber); stroke-width: 1.5; stroke-dasharray: 4 3; }
   .mchart .marker-label { fill: var(--amber); font-size: 9.5px; font-family: var(--mono); }
+  /* A chart with nothing to draw says so in words. A flat zero line would
+     read as "nothing was ever measured", which is a claim the data does not
+     support. */
+  .mchart .mempty { color: var(--muted); font-size: 11.5px; padding: 22px 0 26px; text-align: center; }
+  /* The flame-style chart on the session page: one band per step. */
+  .flame { margin-top: 6px; }
+  .flame svg { width: 100%; height: auto; display: block; }
+  .flame .band-cached { fill: #22d3ee; }
+  .flame .band-input { fill: #818cf8; }
+  .flame .band-output { fill: #fbbf24; }
+  .flame .band-label { fill: var(--muted); font-size: 9px; font-family: var(--mono); }
+  .flame .band-step { fill: var(--muted); font-size: 9.5px; font-family: var(--mono); }
+  .flame .axis { fill: var(--muted); font-size: 9.5px; font-family: var(--mono); }
+  .flame .grid { stroke: var(--border); stroke-width: 1; }
   /* The legend under the charts: which dot is which. */
   .mlegend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted);
     font-size: 11.5px; margin: 12px 0 4px; }
@@ -334,7 +348,7 @@ export const UI_HTML = `<!doctype html>
 <nav class="tabs" id="tabs" aria-label="dashboard views">
   <a class="tab" href="#" data-tab="session">session</a>
   <a class="tab" href="#" data-tab="overview">across sessions</a>
-  <a class="tab" href="#" data-tab="metrics">metrics</a>
+  <a class="tab" href="#" data-tab="metrics">Metrics</a>
 </nav>
 <div id="app">
   <div id="sidebar"><div class="empty">loading…</div></div>
@@ -360,10 +374,13 @@ export const UI_HTML = `<!doctype html>
     "routing_price_note", "routing_context_note", "routing_attribution",
     "per_turn_attribution", "smell_heatmap", "context_blame",
     "nudge", "mutation", "git_roi", "compaction", "session_state", "empty_state",
-    "rule_marker", "cohort", "first_observed"];
+    "rule_marker", "cohort", "first_observed", "granularity", "blame_share",
+    "nudge_count", "reverted_burn", "trap_frequency", "spend_share",
+    "flame_composition"];
   var state = { sessions: [], projects: [], selected: null, lastSession: null, data: null,
     timer: null, auto: false, view: "session", overview: null, project: null,
-    metrics: null, metricsDirectory: null, metricsMarkerId: null };
+    metrics: null, metricsDirectory: null, metricsMarkerId: null,
+    metricsGranularity: "session" };
   // How many tool calls one step draws before the rest are counted. A thrash
   // loop can issue hundreds of calls in one step: the tail is reported as
   // "+N more", never dropped without a count.
@@ -822,6 +839,8 @@ export const UI_HTML = `<!doctype html>
       }).join(" ");
     }
 
+    html += "<h2>" + expl("flame_composition", "Per-step token composition") + "</h2>";
+    html += flameSvg(a);
     html += "<h2>Turn Waterfall</h2>";
     html += waterfall(a);
     $("main").innerHTML = html;
@@ -857,6 +876,14 @@ export const UI_HTML = `<!doctype html>
         showProject(el.getAttribute("data-project"));
       };
     });
+    // The link to the metrics view: it navigates inside the one page, so the
+    // click must not ask the browser for a fresh document.
+    Array.prototype.forEach.call($("main").querySelectorAll("a[data-tab]"), function (el) {
+      el.onclick = function (event) {
+        event.preventDefault();
+        if (el.getAttribute("data-tab") === "metrics") showMetrics({});
+      };
+    });
   }
 
   function renderProject(p) {
@@ -889,6 +916,119 @@ export const UI_HTML = `<!doctype html>
   function stat(l, v, cls, key) {
     var label = key ? expl(key, esc(l), esc(l)) : esc(l);
     return '<div class="stat ' + cls + '"><div class="l">' + label + '</div><div class="v">' + esc(v) + '</div></div>';
+  }
+
+  /**
+   * The per-step token composition: one horizontal band per step.
+   *
+   * The band width is proportional to that step's tokens, and the band is
+   * split into cached input, uncached input and output plus reasoning. A
+   * reader sees how much of each prompt was reused from cache and where the
+   * output spikes are.
+   *
+   * This is NOT a call-stack flame graph, and the copy says so: the bands
+   * are steps in order, not nested frames.
+   */
+  function flameSvg(a) {
+    var segs = a.delta.segments || [];
+    var steps = [];
+    segs.forEach(function (seg) {
+      (seg.turns || []).forEach(function (t) { steps.push(t); });
+    });
+    if (!steps.length) {
+      return '<div class="sub">' + expl("empty_state", "no steps recorded") + '</div>';
+    }
+
+    // The widths are proportional within the chart, so the largest step fills
+    // the drawing area. A step with no recorded tokens gets a hairline: it
+    // happened, it just used no tokens.
+    var totals = steps.map(function (t) {
+      var k = t.tokens || {};
+      var cached = k.cacheRead || 0;
+      var input = k.input || 0;
+      var out = (k.output || 0) + (k.reasoning || 0);
+      return { cached: cached, input: input, out: out, total: cached + input + out };
+    });
+    var maxTotal = totals.reduce(function (m, t) { return Math.max(m, t.total); }, 0);
+    if (maxTotal <= 0) maxTotal = 1;
+
+    var W = 520, PAD_L = 34, PAD_R = 8, PAD_T = 8, PAD_B = 22;
+    var innerW = W - PAD_L - PAD_R;
+    // One row per step. The rows shrink when the session is long: the chart's
+    // height is capped, so a 400-step session does not push the page down
+    // by thousands of pixels. The bands get thin instead, and the copy says
+    // so.
+    var maxInnerH = 520;
+    var rowH = Math.min(11, maxInnerH / steps.length);
+    if (rowH < 1) rowH = 1;
+    var innerH = steps.length * rowH;
+    var H = PAD_T + innerH + PAD_B;
+    // The step numbers are only readable when the rows are tall enough; a
+    // long session gets a label every tenth step instead.
+    var labelEvery = rowH >= 6 ? 1 : (rowH >= 3 ? 5 : 10);
+
+    var svg = '<div class="flame"><svg viewBox="0 0 ' + W + " " + H +
+      '" role="img" aria-label="per-step token composition">';
+    // The scale: the widest step's token count, so the reader can size the
+    // bands.
+    svg += '<text class="axis" x="' + (PAD_L - 5) + '" y="' + (PAD_T + 7) + '" text-anchor="end">' +
+      esc(fmt(maxTotal)) + '</text>';
+    svg += '<text class="axis" x="' + (PAD_L - 5) + '" y="' + (PAD_T + innerH) + '" text-anchor="end">0</text>';
+    svg += '<line class="grid" x1="' + PAD_L + '" y1="' + PAD_T + '" x2="' + PAD_L +
+      '" y2="' + (PAD_T + innerH) + '"></line>';
+
+    steps.forEach(function (t, i) {
+      var row = totals[i];
+      var y = PAD_T + i * rowH;
+      var h = Math.max(0.8, rowH - (rowH >= 4 ? 2 : 0.4));
+      var w = (row.total / maxTotal) * innerW;
+      var label = a.session.parentID ? (t.agent || "?") : String(i + 1);
+      var title = "step " + label + "\\n" + fmt(row.cached) + " cached input · " +
+        fmt(row.input) + " uncached input · " + fmt(row.out) + " output+reasoning";
+
+      // The three parts, in order, each proportional to its own count. A
+      // part with no tokens takes no width at all.
+      var parts = [
+        { cls: "band-cached", v: row.cached, name: "cached input" },
+        { cls: "band-input", v: row.input, name: "uncached input" },
+        { cls: "band-output", v: row.out, name: "output + reasoning" }
+      ];
+      var x = PAD_L;
+      var rects = "";
+      parts.forEach(function (p) {
+        if (p.v <= 0) return;
+        var pw = (p.v / row.total) * w;
+        rects += '<rect class="' + p.cls + '" x="' + x.toFixed(2) + '" y="' + y.toFixed(2) +
+          '" width="' + pw.toFixed(2) + '" height="' + h.toFixed(2) + '"><title>' +
+          esc(title + "\\n" + p.name) + '</title></rect>';
+        x += pw;
+      });
+      if (!rects) {
+        // No tokens at all: a hairline, so the step is still visible.
+        rects = '<rect class="band-input" x="' + PAD_L + '" y="' + y.toFixed(2) +
+          '" width="1" height="' + h.toFixed(2) + '" opacity="0.35"><title>' + esc(title) +
+          '</title></rect>';
+      }
+      svg += rects;
+      if (i % labelEvery === 0) {
+        svg += '<text class="band-step" x="' + (PAD_L - 5) + '" y="' + (y + h - 1).toFixed(2) +
+          '" text-anchor="end">' + esc(label) + '</text>';
+      }
+    });
+
+    // The axis caption and the legend: what the three colours are.
+    svg += '<text class="axis" x="' + PAD_L + '" y="' + (H - 6) + '" text-anchor="start">step</text>';
+    svg += '<text class="axis" x="' + (PAD_L + innerW) + '" y="' + (H - 6) +
+      '" text-anchor="end">band width = tokens</text>';
+    svg += "</svg>";
+    svg += '<div class="mlegend">' +
+      '<span class="k"><span class="sw" style="background:#22d3ee"></span>cached input</span>' +
+      '<span class="k"><span class="sw" style="background:#818cf8"></span>uncached input</span>' +
+      '<span class="k"><span class="sw" style="background:#fbbf24"></span>output + reasoning</span>' +
+      '<span class="k">one band per step, in order — not a call stack</span>' +
+      '</div>';
+    svg += "</div>";
+    return svg;
   }
 
   function waterfall(a) {
@@ -984,14 +1124,22 @@ export const UI_HTML = `<!doctype html>
   }
 
   /**
-   * The measure of one session for one chart, or null when the measure is
+   * The measure of one plot point for one chart, or null when the measure is
    * unavailable. A null is drawn as a missing point, never as a zero: a
    * session with no turns used no tokens, it has no token denominator.
+   *
+   * A plot point is either a session point or a day/week bucket. The two
+   * carry the same measures under different names, so the reader sees one
+   * chart shape at every granularity.
    */
   function chartValue(point, kind) {
     var m = point.metrics;
     if (!m) return null;
-    if (kind === "cost") return m.totalCost;
+    if (kind === "cost") {
+      // A bucket's cost is a mean over the sessions whose cost is resolved;
+      // a session's cost is its own total.
+      return m.meanTotalCost != null ? m.meanTotalCost : m.totalCost;
+    }
     if (kind === "tokens") {
       var t = m.tokens || {};
       // The complete total needs every turn's cache-write value. When one is
@@ -1002,6 +1150,19 @@ export const UI_HTML = `<!doctype html>
     if (kind === "bombs") return m.smells ? m.smells.contextBombs : null;
     if (kind === "thrash") return m.smells ? m.smells.thrashLoops : null;
     if (kind === "cliffs") return m.smells ? m.smells.cacheCliffs : null;
+    if (kind === "blame") return m.blame ? m.blame.topOriginShare : null;
+    // The nudge count is unavailable when nudges were disabled, mixed or
+    // unknown: an empty nudge table then means "nudges were off", not
+    // "the agent never needed one".
+    if (kind === "nudges") {
+      var n = m.nudges;
+      return n && n.enabled === true && n.count != null ? n.count : null;
+    }
+    // The reverted cost is unavailable until a revert row exists in scope.
+    if (kind === "reverts") {
+      var r = m.reverts;
+      return r && r.count > 0 && r.wastedCost != null ? r.wastedCost : null;
+    }
     return null;
   }
 
@@ -1015,26 +1176,32 @@ export const UI_HTML = `<!doctype html>
       // unavailable, so the chart shows the column-backed subtotal.
       return false;
     }
-    if (kind === "ratio") {
-      return point.metrics == null || point.metrics.cachedInputRatio == null;
-    }
-    return false;
+    // Every other measure: unavailable means the chart draws an open ring.
+    return chartValue(point, kind) == null;
   }
 
   /**
-   * One inline SVG chart: a dot per session.
+   * One inline SVG chart: a dot per plot point.
    *
    * The x-axis is "first observed activity". The y-axis is the measure. There
    * is no line between the points and no arrow: the dots are the data, and a
    * connected line would draw a trend the sample cannot support.
+   *
+   * At session granularity the axis is an ordered list of sessions, one slot
+   * each. At day or week granularity it is a real date axis: the buckets are
+   * days or weeks in UTC, and their distance on the axis is their distance
+   * in time.
    */
   function chartSvg(points, kind, opts) {
     opts = opts || {};
     var markerAt = opts.markerAt != null ? opts.markerAt : null;
+    // A day or week bucket carries its own start; a session carries the
+    // moment it was first observed.
+    var timeAxis = opts.timeAxis === true;
     var innerW = CHART_W - CHART_PAD_L - CHART_PAD_R;
     var innerH = CHART_H - CHART_PAD_T - CHART_PAD_B;
 
-    // The scale is over the sessions that have a value. A point without one
+    // The scale is over the points that have a value. A point without one
     // (no turns, no denominator) is drawn on the baseline as "unavailable",
     // not at zero.
     var values = [];
@@ -1055,22 +1222,40 @@ export const UI_HTML = `<!doctype html>
     var min = zoom ? Math.max(0, dataMin - (dataMax - dataMin) * 0.15) : 0;
     if (max === min) { max = min + 1; }
 
-    var first = points.length ? points[0].firstObservedAt : 0;
-    var last = points.length ? points[points.length - 1].firstObservedAt : 0;
-    // The x-axis is the ORDER of first observed activity, not a continuous
-    // time scale. The stored history is a handful of sessions over a day or
-    // two, so a time-proportional axis would stack every dot on the same
-    // pixel and hide the sessions it is supposed to show. Each session gets
-    // its own slot, and the dates under the axis say when they were first
-    // observed.
+    /** The moment a point sits at: the bucket's start, or the observation. */
+    function timeOf(p) {
+      return p.bucketStart != null ? p.bucketStart : p.firstObservedAt;
+    }
+    var first = points.length ? timeOf(points[0]) : 0;
+    var last = points.length ? timeOf(points[points.length - 1]) : 0;
+
+    // The ordered axis gives each session its own slot: the stored history
+    // spans a day or two, so a time-proportional axis would stack every dot
+    // on the same pixel and hide the sessions it is supposed to show. The
+    // dates under the axis say when they were first observed.
+    //
+    // The date axis is proportional: a day or week bucket is a real interval
+    // in time, and a gap in the history must look like a gap.
     var step = points.length > 1 ? innerW / (points.length - 1) : 0;
+    var span = last - first;
     function xOfIndex(i) {
       if (points.length <= 1) return CHART_PAD_L + innerW / 2;
+      if (timeAxis) {
+        if (span <= 0) return CHART_PAD_L + innerW / 2;
+        return CHART_PAD_L + (innerW * (timeOf(points[i]) - first)) / span;
+      }
       return CHART_PAD_L + step * i;
     }
-    /** Where a timestamp falls on the ordered axis. */
+    /** Where a timestamp falls on the axis. */
     function xOf(ts) {
       if (points.length <= 1) return CHART_PAD_L + innerW / 2;
+      if (timeAxis) {
+        if (span <= 0) return CHART_PAD_L + innerW / 2;
+        var tx = CHART_PAD_L + (innerW * (ts - first)) / span;
+        if (tx < CHART_PAD_L) tx = CHART_PAD_L;
+        if (tx > CHART_PAD_L + innerW) tx = CHART_PAD_L + innerW;
+        return tx;
+      }
       // The marker sits between the sessions before it and after it.
       for (var i = 0; i < points.length; i++) {
         var p = points[i];
@@ -1108,7 +1293,7 @@ export const UI_HTML = `<!doctype html>
         '" text-anchor="end">scale zoomed</text>';
     }
 
-    // The date of the first and the last session, under their own slots.
+    // The date of the first and the last point, under their own slots.
     // The axis caption itself ("first observed activity") is HTML below the
     // SVG: an explainer is a <button>, and a button cannot live inside an
     // SVG <text> — the browser drops it and the label disappears.
@@ -1132,14 +1317,15 @@ export const UI_HTML = `<!doctype html>
       }
     }
 
-    // The dots. Each session gets its own slot on the ordered axis.
+    // The dots. Each point gets its own slot on the ordered axis, or its own
+    // position on the date axis.
     points.forEach(function (p, i) {
       var v = chartValue(p, kind);
       var x = xOfIndex(i);
       var cls = "pt";
       if (opts.muted && opts.muted(p)) cls += " muted";
       else if (p.startTimeAnomaly) cls += " warn";
-      var title = p.sessionID + "\\n" + stamp(p.firstObservedAt) +
+      var title = (p.sessionID || p.bucketKey || "") + "\\n" + stamp(timeOf(p)) +
         "\\n" + (v == null ? "unavailable" : (opts.formatValue ? opts.formatValue(v) : String(v)));
       if (v == null) {
         // No value: an open ring on the baseline. It says "not measured",
@@ -1157,14 +1343,35 @@ export const UI_HTML = `<!doctype html>
     return svg;
   }
 
-  /** The charts the metrics view ships, in the order the proposal lists them. */
+  /**
+   * The charts the metrics view ships, in the order the proposal lists them.
+   *
+   * Each chart has a title for session granularity and one for the day and
+   * week buckets, so a reader never has to check the granularity control to
+   * know what a point means.
+   */
   var METRIC_CHARTS = [
-    { kind: "cost", title: "Total cost per session", sub: "turn + compaction + auxiliary cost" },
-    { kind: "tokens", title: "Turn tokens per session", sub: "input + cached + output + reasoning" },
-    { kind: "ratio", title: "Cached-input ratio", sub: "cached / (input + cached)" },
-    { kind: "bombs", title: "Context bombs per session", sub: "large tool outputs" },
-    { kind: "thrash", title: "Thrash loops per session", sub: "repeated or failed shell calls" },
-    { kind: "cliffs", title: "Cache cliffs per session", sub: "sharp drops in cached input" }
+    { kind: "cost", title: "Total cost per session", bucketTitle: "Mean cost per bucket",
+      sub: "turn + compaction + auxiliary cost", issue: null },
+    { kind: "tokens", title: "Turn tokens per session", bucketTitle: "Turn tokens per bucket",
+      sub: "input + cached + output + reasoning", issue: null },
+    { kind: "ratio", title: "Cached-input ratio", bucketTitle: "Cached-input ratio per bucket",
+      sub: "cached / (input + cached), from the summed input", issue: null },
+    { kind: "bombs", title: "Context bombs per session", bucketTitle: "Context bombs per bucket",
+      sub: "large tool outputs", issue: null },
+    { kind: "thrash", title: "Thrash loops per session", bucketTitle: "Thrash loops per bucket",
+      sub: "repeated or failed shell calls", issue: null },
+    { kind: "cliffs", title: "Cache cliffs per session", bucketTitle: "Cache cliffs per bucket",
+      sub: "sharp drops in cached input", issue: null },
+    { kind: "blame", title: "Top-origin share of billed input", bucketTitle: "Top-origin share per bucket",
+      sub: "estimate over the last 9 steps of the current context segment",
+      issue: "blame_share", aria: "top-origin share of billed input" },
+    { kind: "nudges", title: "Nudge count", bucketTitle: "Nudge count per bucket",
+      sub: "live nudges recorded; unavailable when nudges were off or unknown",
+      issue: "nudge_count", aria: "nudge count" },
+    { kind: "reverts", title: "Reverted / wasted burn", bucketTitle: "Reverted burn per bucket",
+      sub: "turn cost after a committed revert rolled the history back",
+      issue: "reverted_burn", aria: "reverted burn" }
   ];
 
   /** The number a chart's value is drawn with. */
@@ -1172,6 +1379,8 @@ export const UI_HTML = `<!doctype html>
     if (kind === "cost") return function (v) { return fmt$(v); };
     if (kind === "ratio") return function (v) { return (v * 100).toFixed(1) + "%"; };
     if (kind === "tokens") return function (v) { return fmt(v) + " tok"; };
+    // The blame share is a fraction of the window's billed input.
+    if (kind === "blame") return function (v) { return (v * 100).toFixed(1) + "%"; };
     return function (v) { return String(v); };
   }
 
@@ -1249,7 +1458,8 @@ export const UI_HTML = `<!doctype html>
         $("main").innerHTML = '<div class="empty">no project directory with recorded sessions yet</div>';
         return;
       }
-      var url = "/api/metrics?directory=" + encodeURIComponent(state.metricsDirectory);
+      var url = "/api/metrics?directory=" + encodeURIComponent(state.metricsDirectory) +
+        "&granularity=" + encodeURIComponent(state.metricsGranularity);
       if (state.metricsMarkerId) url += "&markerId=" + encodeURIComponent(state.metricsMarkerId);
       return api(url).then(function (d) {
         if (d && d.error) {
@@ -1361,7 +1571,10 @@ export const UI_HTML = `<!doctype html>
           order.push(g);
         }
         g.turnCost += pair.turnCost || 0;
-        g.sessionIDs[p.sessionID] = true;
+        // The session ids travel with the pair row, so a bucket counts the
+        // distinct sessions of the sessions it holds.
+        var ids = pair.sessionIDs || (p.sessionID ? [p.sessionID] : []);
+        ids.forEach(function (id) { g.sessionIDs[id] = true; });
       });
     });
     order.forEach(function (g) { g.sessions = Object.keys(g.sessionIDs).length; });
@@ -1373,6 +1586,106 @@ export const UI_HTML = `<!doctype html>
     html += '<div class="sub">Each turn’s own cost, billed to the agent, provider and model it ' +
       'ran on. A session that switched models appears on more than one row. The across-sessions ' +
       'routing table bills a whole session to its latest turn’s pair instead.</div>';
+    html += '<div class="tablewrap"><table class="gridt"><tr><th>agent</th><th>model</th>' +
+      '<th>sessions</th><th>turn cost</th><th>share</th></tr>' +
+      order.map(function (g) {
+        return '<tr><td class="soft">' + esc(g.agent) + '</td><td>' + esc(g.modelID) + '</td>' +
+          '<td>' + g.sessions + '</td><td>' + fmt$(g.turnCost) + '</td>' +
+          '<td>' + (total > 0 ? (100 * g.turnCost / total).toFixed(1) + "%" : "—") + '</td></tr>';
+      }).join("") + "</table></div>";
+    return html;
+  }
+
+  /**
+   * The recurring-trap frequency of the scope: one row per trap signature,
+   * with the number of distinct sessions and the number of findings.
+   *
+   * The two numbers answer different questions: one session can hit the same
+   * signature many times, and every cache cliff shares one signature, so a
+   * large finding count on that row can still be a single kind of problem.
+   */
+  function renderTrapFrequency(points) {
+    var groups = {};
+    var order = [];
+    points.forEach(function (p) {
+      var traps = (p.metrics && p.metrics.traps) || [];
+      traps.forEach(function (t) {
+        var key = t.kind + "|" + t.signature;
+        var g = groups[key];
+        if (!g) {
+          g = { kind: t.kind, signature: t.signature, occurrences: 0,
+            sessions: 0, sessionIDs: {} };
+          groups[key] = g;
+          order.push(g);
+        }
+        g.occurrences += t.occurrences || 0;
+        // A bucket counts its own sessions; the session count of a session
+        // point is the one session it holds.
+        var ids = t.sessionIDs || (p.sessionID ? [p.sessionID] : []);
+        ids.forEach(function (id) { g.sessionIDs[id] = true; });
+      });
+    });
+    order.forEach(function (g) { g.sessions = Object.keys(g.sessionIDs).length; });
+    order.sort(function (a, b) {
+      return b.occurrences - a.occurrences || b.sessions - a.sessions;
+    });
+    if (!order.length) {
+      return '<h2>' + expl("trap_frequency", "Recurring-trap frequency") + '</h2>' +
+        '<div class="sub">' + expl("empty_state", "no repeated habits yet") + '</div>';
+    }
+
+    var html = '<h2>' + expl("trap_frequency", "Recurring-trap frequency") + '</h2>';
+    html += '<div class="sub">One row per recorded signature: how many distinct sessions hit it, ' +
+      'and how many findings it produced. Every cache cliff shares one signature, so a high finding ' +
+      'count on that row can still be one kind of problem.</div>';
+    html += '<div class="tablewrap"><table class="gridt"><tr><th>kind</th><th>signature</th>' +
+      '<th>sessions</th><th>findings</th></tr>' +
+      order.map(function (g) {
+        return '<tr><td class="soft">' + esc(g.kind) + '</td><td class="wrap">' + esc(g.signature) + '</td>' +
+          '<td>' + g.sessions + '</td><td>' + g.occurrences + '</td></tr>';
+      }).join("") + "</table></div>";
+    return html;
+  }
+
+  /**
+   * The spend share of the scope, per agent/provider/model pair.
+   *
+   * This is the per-turn attribution: each turn's own cost is billed to the
+   * pair that turn ran on, so a session that switched models appears on more
+   * than one row. The across-sessions routing table is the other attribution
+   * and bills a whole session to the pair of its latest turn.
+   */
+  function renderSpendShare(points) {
+    var groups = {};
+    var order = [];
+    points.forEach(function (p) {
+      var pairs = (p.metrics && p.metrics.spendByPair) || [];
+      pairs.forEach(function (pair) {
+        var key = pair.agent + "|" + pair.providerID + "|" + pair.modelID;
+        var g = groups[key];
+        if (!g) {
+          g = { agent: pair.agent, providerID: pair.providerID, modelID: pair.modelID,
+            turnCost: 0, sessions: 0, sessionIDs: {} };
+          groups[key] = g;
+          order.push(g);
+        }
+        g.turnCost += pair.turnCost || 0;
+        var ids = pair.sessionIDs || (p.sessionID ? [p.sessionID] : []);
+        ids.forEach(function (id) { g.sessionIDs[id] = true; });
+      });
+    });
+    order.forEach(function (g) { g.sessions = Object.keys(g.sessionIDs).length; });
+    var total = order.reduce(function (sum, g) { return sum + g.turnCost; }, 0);
+    order.sort(function (a, b) { return b.turnCost - a.turnCost; });
+    if (!order.length) {
+      return '<h2>' + expl("spend_share", "Spend share by agent/model pair") + '</h2>' +
+        '<div class="sub">' + expl("empty_state", "no per-turn spend recorded yet") + '</div>';
+    }
+
+    var html = '<h2>' + expl("spend_share", "Spend share by agent/model pair") + '</h2>';
+    html += '<div class="sub">Each turn’s own cost, billed to the agent, provider and model it ran on, ' +
+      'as a share of this scope’s turn cost. A session that switched models appears on more than one ' +
+      'row. The across-sessions routing table bills a whole session to its latest turn’s pair instead.</div>';
     html += '<div class="tablewrap"><table class="gridt"><tr><th>agent</th><th>model</th>' +
       '<th>sessions</th><th>turn cost</th><th>share</th></tr>' +
       order.map(function (g) {
@@ -1419,30 +1732,155 @@ export const UI_HTML = `<!doctype html>
     return html;
   }
 
+  /**
+   * The raw buckets under the charts: what the dots are, in numbers.
+   *
+   * The bucket's cost is a mean over the sessions whose cost is resolved, so
+   * the table says how many sessions it covers and how many were left out
+   * because their cost was unresolved.
+   */
+  function renderBucketsTable(buckets) {
+    if (!buckets.length) return "";
+    var html = '<h2>Buckets</h2><div class="tablewrap"><table class="mpt">' +
+      '<tr><th>bucket</th><th>sessions</th><th>mean cost</th><th>turn tokens</th>' +
+      '<th>cached</th><th>bombs</th><th>excluded</th></tr>';
+    buckets.forEach(function (b) {
+      var t = b.tokens || {};
+      var tokens = t.totalTurnTokens != null
+        ? fmt(t.totalTurnTokens)
+        : (t.columnBackedTurnTokens != null
+          ? fmt(t.columnBackedTurnTokens) + " +" + t.cacheWriteMissingTurns + " missing"
+          : "—");
+      html += '<tr><td class="left">' + esc(b.bucketKey) + '</td>' +
+        '<td>' + esc(b.sessionCount) + '</td>' +
+        '<td>' + esc(b.meanTotalCost == null ? "—" : fmt$(b.meanTotalCost)) + '</td>' +
+        '<td>' + esc(tokens) + '</td>' +
+        '<td>' + esc(b.cachedInputRatio == null ? "—" : (b.cachedInputRatio * 100).toFixed(1) + "%") + '</td>' +
+        '<td>' + esc(b.smells ? b.smells.contextBombs : 0) + '</td>' +
+        '<td>' + esc(b.excludedCostSessions || 0) + '</td></tr>';
+    });
+    html += "</table></div>";
+    return html;
+  }
+
+  /**
+   * A day or week bucket, shaped like a session point.
+   *
+   * The server sends the bucket's measures under their own names: a bucket's
+   * cost is a mean over the sessions whose cost is resolved, and it has no
+   * session id. The page puts them under the same names the charts read, so
+   * one chart draws both granularities.
+   */
+  function bucketPoint(b) {
+    return {
+      firstObservedAt: b.bucketStart,
+      bucketStart: b.bucketStart,
+      bucketEnd: b.bucketEnd,
+      bucketKey: b.bucketKey,
+      sessionID: null,
+      lastActivityAt: b.bucketEnd,
+      complete: true,
+      // A bucket is not an anomalous session: it holds sessions. The
+      // anomaly count is reported in the scope line.
+      startTimeAnomaly: false,
+      turnCount: 0,
+      metrics: {
+        totalCost: b.meanTotalCost,
+        meanTotalCost: b.meanTotalCost,
+        zeroCostTokenTurns: 0,
+        tokens: b.tokens,
+        cachedInputRatio: b.cachedInputRatio,
+        smells: b.smells,
+        blame: b.blame
+          ? {
+              topOrigin: b.blame.topOrigin,
+              topOriginShare: b.blame.topOriginShare,
+              windowSteps: b.blame.windowSteps,
+            }
+          : null,
+        nudges: b.nudges,
+        reverts: b.reverts,
+        traps: b.traps,
+        spendByPair: b.spendByPair,
+      },
+    };
+  }
+
+  /**
+   * The plot points of the current series.
+   *
+   * At session granularity they are the session points; at day or week
+   * granularity they are the UTC buckets, reshaped to the same shape. Both
+   * carry the same measures, so the charts are drawn the same way at every
+   * granularity.
+   */
+  function plotPoints(d) {
+    if (d.granularity === "session") {
+      return {
+        points: (d.series || []).slice().sort(function (a, b) {
+          return a.firstObservedAt - b.firstObservedAt;
+        }),
+        buckets: [],
+      };
+    }
+    var buckets = (d.buckets || []).slice().sort(function (a, b) {
+      return a.bucketStart - b.bucketStart;
+    });
+    return { points: buckets.map(bucketPoint), buckets: buckets };
+  }
+
+  /**
+   * The label of one chart's title: the chart says "per session" at session
+   * granularity and "per bucket" at day or week granularity, so a reader
+   * never has to check the control to know what a dot is.
+   */
+  function chartTitle(ch, granularity) {
+    return granularity === "session" ? ch.title : ch.bucketTitle;
+  }
+
   function renderMetrics() {
     var d = state.metrics;
     if (!d) return;
     var dirs = metricsDirectories();
-    var points = (d.series || []).slice().sort(function (a, b) {
+    var granularity = d.granularity || "session";
+    var plotted = plotPoints(d);
+    // The raw session points and the raw buckets, for the tables under the
+    // charts. The plotted points are what the charts draw.
+    var sessionPoints = (d.series || []).slice().sort(function (a, b) {
       return a.firstObservedAt - b.firstObservedAt;
     });
+    var bucketList = plotted.buckets;
+    var points = plotted.points;
     var markers = d.markers || [];
     var marker = null;
     markers.forEach(function (m) { if (m.markerID === state.metricsMarkerId) marker = m; });
     var markerAt = marker ? marker.markedAt : null;
+    // The sessions left out of the buckets' cost means, summed over the
+    // buckets. A bucket with an unresolved cost has no usable cost, so
+    // averaging its zero would understate the bucket.
+    var bucketExcludedCost = bucketList.reduce(function (sum, b) {
+      return sum + (b.excludedCostSessions || 0);
+    }, 0);
 
     var html = '<h2 style="margin-top:4px">Metrics over time</h2>';
 
-    // The toolbar: the directory, the marker and the control that records one.
-    // The record button carries the rule_marker explainer on its own label:
-    // the explainer is a <button>, and the browser renders only the inner
-    // one of two nested buttons.
+    // The toolbar: the directory, the granularity, the marker and the control
+    // that records one. The record button carries the rule_marker explainer on
+    // its own label: the explainer is a <button>, and the browser renders
+    // only the inner one of two nested buttons.
     html += '<div class="mtools">' +
       '<label for="mdir">project</label>' +
       '<select id="mdir">' + dirs.map(function (dir) {
         return '<option value="' + esc(dir) + '"' + (dir === state.metricsDirectory ? " selected" : "") +
           '>' + esc(dir) + '</option>';
       }).join("") + '</select>' +
+      // The granularity control: what one dot on each chart stands for.
+      '<label for="mgran">' + expl("granularity", "granularity", "granularity") + '</label>' +
+      '<select id="mgran">' +
+      '<option value="session"' + (granularity === "session" ? " selected" : "") + '>session</option>' +
+      '<option value="day"' + (granularity === "day" ? " selected" : "") + '>day</option>' +
+      '<option value="week"' + (granularity === "week" ? " selected" : "") + '>week</option>' +
+      '</select>' +
       '<label for="mmarker">marker</label>' +
       '<select id="mmarker"><option value="">none</option>' + markers.map(function (m) {
         return '<option value="' + esc(m.markerID) + '"' +
@@ -1462,8 +1900,11 @@ export const UI_HTML = `<!doctype html>
 
     // The scope line: how much history there is and what was left out. A
     // short series announces its own length.
+    var pointWord = granularity === "session"
+      ? "session point"
+      : (granularity === "day" ? "day bucket" : "week bucket");
     html += '<div class="mscope">' +
-      '<span><b>' + d.pointCount + '</b> session point' + (d.pointCount === 1 ? "" : "s") + '</span>' +
+      '<span><b>' + d.pointCount + '</b> ' + pointWord + (d.pointCount === 1 ? "" : "s") + '</span>' +
       '<span><b>' + d.sessionCount + '</b> complete</span>' +
       '<span>history from <b>' + esc(stamp(d.historyStart)) + '</b></span>' +
       '<span>through <b>' + esc(stamp(d.through)) + '</b></span>' +
@@ -1475,8 +1916,17 @@ export const UI_HTML = `<!doctype html>
         ? '<span><b>' + d.excludedStartTimeAnomalies + '</b> start-time anomal' +
           (d.excludedStartTimeAnomalies === 1 ? "y" : "ies") +
           ' in this project, left out of every cohort</span>' : "") +
-      '<span>granularity <b>session</b></span>' +
-      '<span>dots are ordered by first observed activity, one per session</span>' +
+      '<span>granularity <b>' + esc(granularity) + '</b></span>' +
+      (granularity === "session"
+        ? '<span>dots are ordered by first observed activity, one per session</span>'
+        : '<span>one dot per UTC ' + esc(granularity) + ', on a date axis</span>') +
+      // The bucket's cost is a mean over the sessions whose cost is
+      // resolved. The excluded count says how many were left out, so a
+      // smaller mean count than the bucket holds is explained.
+      (granularity !== "session" && bucketExcludedCost
+        ? '<span><b>' + bucketExcludedCost + '</b> session' +
+          (bucketExcludedCost === 1 ? "" : "s") +
+          ' with an unresolved cost, left out of the cost mean</span>' : "") +
       '</div>';
 
     if (!points.length) {
@@ -1487,10 +1937,18 @@ export const UI_HTML = `<!doctype html>
     }
 
     // The charts.
+    //
+    // The plotted points are what the charts draw: the session points at
+    // session granularity, the buckets at day or week granularity. The
+    // availability notes are computed from the same rows, so the note and
+    // the chart always agree.
     html += '<div class="mcharts">';
     METRIC_CHARTS.forEach(function (ch) {
       var fmtValue = chartFormat(ch.kind);
-      var muted = markerAt != null ? function (p) {
+      // The cohort muting is a session-level rule: a bucket holds sessions,
+      // and the marker cohorts are drawn from the session points. The marker
+      // line itself still appears on the date axis: a marker is a time.
+      var muted = (markerAt != null && granularity === "session") ? function (p) {
         var co = cohortOf(p, markerAt);
         return co === "excluded";
       } : null;
@@ -1501,20 +1959,49 @@ export const UI_HTML = `<!doctype html>
           return t && t.totalTurnTokens == null && t.columnBackedTurnTokens != null;
         }).length;
         if (missing) {
-          note = missing + " session" + (missing === 1 ? " shows" : "s show") +
+          note = missing + " " + (granularity === "session" ? "session" : "bucket") +
+            (missing === 1 ? " shows" : "s show") +
             " the column-backed subtotal: a turn's cache-write value is missing.";
         }
       }
-      html += '<div class="mchart"><div class="ct">' + esc(ch.title) + '</div>' +
-        '<div class="cs">' + esc(ch.sub) + (note ? " — " + esc(note) : "") + '</div>' +
-        chartSvg(points, ch.kind, {
-          markerAt: markerAt,
-          muted: muted,
-          title: ch.title,
-          ariaLabel: ch.title + " per session",
-          formatValue: fmtValue,
-          formatMax: fmtValue
-        }) +
+      var title = chartTitle(ch, granularity);
+      var subtitle = esc(ch.sub);
+      // The revert chart's empty state is the honest one: no revert row in
+      // scope means "no revert history", not "nothing was ever wasted".
+      var reverts = points.filter(function (p) {
+        var r = p.metrics && p.metrics.reverts;
+        return r && r.count > 0;
+      }).length;
+      if (ch.kind === "reverts" && !reverts) subtitle += " — no revert history";
+      if (ch.kind === "nudges") {
+        var off = points.filter(function (p) {
+          var n = p.metrics && p.metrics.nudges;
+          return n && n.enabled === false;
+        }).length;
+        var unknown = points.filter(function (p) {
+          var n = p.metrics && p.metrics.nudges;
+          return !n || n.enabled === null;
+        }).length;
+        var parts = [];
+        if (off) parts.push(off + " with nudges disabled");
+        if (unknown) parts.push(unknown + " with an unknown setting");
+        if (parts.length) subtitle += " — unavailable for " + parts.join(", ");
+      }
+      var body = (ch.kind === "reverts" && !reverts)
+        ? '<div class="mempty">' + expl("empty_state", "no revert history") + '</div>'
+        : chartSvg(points, ch.kind, {
+            markerAt: markerAt,
+            muted: muted,
+            title: title,
+            ariaLabel: title,
+            timeAxis: granularity !== "session",
+            formatValue: fmtValue,
+            formatMax: fmtValue
+          });
+      html += '<div class="mchart"><div class="ct">' +
+        (ch.issue ? expl(ch.issue, esc(title), title) : esc(title)) + '</div>' +
+        '<div class="cs">' + subtitle + (note ? " — " + esc(note) : "") + '</div>' +
+        body +
         // The axis caption, in HTML: the explainer is a <button>, and a
         // button cannot live inside an SVG <text>.
         '<div class="maxis">' + expl("first_observed", "first observed activity", "first observed activity") +
@@ -1524,18 +2011,28 @@ export const UI_HTML = `<!doctype html>
 
     // The legend: which dot is which.
     html += '<div class="mlegend">' +
-      '<span class="k"><span class="sw session"></span>complete session</span>' +
+      '<span class="k"><span class="sw session"></span>' +
+      (granularity === "session" ? "complete session" : "bucket") + '</span>' +
       (markerAt != null ? '<span class="k"><span class="sw muted"></span>excluded from both cohorts</span>' : "") +
       '<span class="k"><span class="sw warn"></span>start-time anomaly</span>' +
       '<span class="k">an open ring means the measure is unavailable, not zero</span>' +
       '</div>';
+
+    // The trap signatures of the scope: findings and distinct sessions
+    // separately. They are the same grouping the across-sessions page
+    // draws, so a reader can move between the two views.
+    html += renderTrapFrequency(points);
+
+    // The spend share of the scope, per agent/model pair. This is the
+    // per-turn attribution, and it stays separate from the whole-session
+    // routing table on the across-sessions page.
+    html += renderSpendShare(points);
 
     // The per-turn spend series: every turn's own cost, billed to the pair
     // it ran on. The across-sessions page shows the same series next to its
     // routing table, where the whole-session attribution is the other half
     // of the comparison.
     html += renderPerTurnSpend(points);
-
     // The before/after card.
     html += renderComparison(d.comparison, marker);
 
@@ -1554,14 +2051,20 @@ export const UI_HTML = `<!doctype html>
     }
     html += '</div>';
 
-    // The raw points.
-    html += '<div class="mpoints">' + renderPointsTable(points, markerAt) + '</div>';
+    // The raw points: the session table at session granularity, the bucket
+    // table at day and week granularity. Only the rows the charts drew are
+    // listed, so a reader can check the numbers behind the dots.
+    html += '<div class="mpoints">' +
+      (granularity === "session"
+        ? renderPointsTable(sessionPoints, markerAt)
+        : renderBucketsTable(bucketList)) +
+      '</div>';
 
     $("main").innerHTML = html;
     wireMetrics();
   }
 
-  /** The metrics view's own controls: the directory, the marker, the marker form. */
+  /** The metrics view's own controls: the directory, the granularity, the marker, the marker form. */
   function wireMetrics() {
     var dir = $("mdir");
     if (dir) {
@@ -1570,6 +2073,16 @@ export const UI_HTML = `<!doctype html>
         // The markers belong to the directory: the selected one does not
         // carry over.
         state.metricsMarkerId = null;
+        loadMetrics();
+      };
+    }
+    // The granularity control: one dot per session, per UTC day or per UTC
+    // week. The marker stays: a marker is a time, and it falls on the same
+    // axis whatever the granularity is.
+    var gran = $("mgran");
+    if (gran) {
+      gran.onchange = function () {
+        state.metricsGranularity = gran.value || "session";
         loadMetrics();
       };
     }
@@ -1700,6 +2213,13 @@ export const UI_HTML = `<!doctype html>
     var o = state.overview;
     if (!o) return;
     var html = '<h2 style="margin-top:4px">Across Sessions</h2>';
+    // The link to the metrics view. The across-sessions page is the live
+    // snapshot of the recent sessions; the metrics view is the same project's
+    // history over time. A reader who wants the history should not have to
+    // guess which tab holds it.
+    html += '<div class="sub" style="margin-bottom:12px">Looking for the history of a project? ' +
+      'Open the <a href="' + esc(TT.metrics) + '" data-tab="metrics">Metrics</a> view: it plots the ' +
+      'same measures per session, per day or per week.</div>';
     html += '<div class="stats">' +
       stat("sessions analyzed", o.analyzedSessions, "") +
       stat("trap clusters", o.traps.length, "", "trap_cluster") +
