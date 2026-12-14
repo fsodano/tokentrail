@@ -954,14 +954,25 @@ export const UI_HTML = `<!doctype html>
 
     var W = 520, PAD_L = 34, PAD_R = 8, PAD_T = 8, PAD_B = 22;
     var innerW = W - PAD_L - PAD_R;
-    // One row per step. The rows shrink when the session is long: the chart's
-    // height is capped, so a 400-step session does not push the page down
-    // by thousands of pixels. The bands get thin instead, and the copy says
-    // so.
+    // The drawing area has a fixed height, and a session longer than the row
+    // budget is drawn from its most recent steps.
+    //
+    // The cap is real: the row height is never floored, so the SVG cannot
+    // grow with the step count. A 4,591-step session draws its last 200
+    // steps and counts the rest, which is what the note under the chart and
+    // the explainer say.
     var maxInnerH = 520;
-    var rowH = Math.min(11, maxInnerH / steps.length);
-    if (rowH < 1) rowH = 1;
-    var innerH = steps.length * rowH;
+    var maxRows = 200;
+    var drawn = steps.length > maxRows ? steps.slice(steps.length - maxRows) : steps;
+    var offset = steps.length - drawn.length;
+    // The scale is over the drawn steps: the chart sizes the bands it draws.
+    var drawnTotals = totals.slice(offset);
+    var maxTotal = drawnTotals.reduce(function (m, t) { return Math.max(m, t.total); }, 0);
+    if (maxTotal <= 0) maxTotal = 1;
+    // The rows fill the fixed height, up to a readable row height. A short
+    // session draws taller bands; a long one draws thin ones.
+    var rowH = Math.min(11, maxInnerH / drawn.length);
+    var innerH = drawn.length * rowH;
     var H = PAD_T + innerH + PAD_B;
     // The step numbers are only readable when the rows are tall enough; a
     // long session gets a label every tenth step instead.
@@ -969,20 +980,20 @@ export const UI_HTML = `<!doctype html>
 
     var svg = '<div class="flame"><svg viewBox="0 0 ' + W + " " + H +
       '" role="img" aria-label="per-step token composition">';
-    // The scale: the widest step's token count, so the reader can size the
-    // bands.
+    // The scale: the widest drawn step's token count, so the reader can size
+    // the bands.
     svg += '<text class="axis" x="' + (PAD_L - 5) + '" y="' + (PAD_T + 7) + '" text-anchor="end">' +
       esc(fmt(maxTotal)) + '</text>';
     svg += '<text class="axis" x="' + (PAD_L - 5) + '" y="' + (PAD_T + innerH) + '" text-anchor="end">0</text>';
     svg += '<line class="grid" x1="' + PAD_L + '" y1="' + PAD_T + '" x2="' + PAD_L +
       '" y2="' + (PAD_T + innerH) + '"></line>';
 
-    steps.forEach(function (t, i) {
-      var row = totals[i];
+    drawn.forEach(function (t, i) {
+      var row = drawnTotals[i];
       var y = PAD_T + i * rowH;
       var h = Math.max(0.8, rowH - (rowH >= 4 ? 2 : 0.4));
       var w = (row.total / maxTotal) * innerW;
-      var label = a.session.parentID ? (t.agent || "?") : String(i + 1);
+      var label = a.session.parentID ? (t.agent || "?") : String(offset + i + 1);
       var title = "step " + label + "\\n" + fmt(row.cached) + " cached input · " +
         fmt(row.input) + " uncached input · " + fmt(row.out) + " output+reasoning";
 
@@ -1021,6 +1032,14 @@ export const UI_HTML = `<!doctype html>
     svg += '<text class="axis" x="' + (PAD_L + innerW) + '" y="' + (H - 6) +
       '" text-anchor="end">band width = tokens</text>';
     svg += "</svg>";
+    // The steps the chart leaves out are counted, never dropped silently.
+    if (offset) {
+      var note = "+" + fmt(offset) + " earlier step" + (offset === 1 ? "" : "s") +
+        " not drawn: the chart shows the last " + fmt(drawn.length) + " of " +
+        fmt(steps.length) + " steps.";
+      svg += '<div class="sub" style="margin-top:4px">' +
+        expl("flame_composition", note, note) + '</div>';
+    }
     svg += '<div class="mlegend">' +
       '<span class="k"><span class="sw" style="background:#22d3ee"></span>cached input</span>' +
       '<span class="k"><span class="sw" style="background:#818cf8"></span>uncached input</span>' +
@@ -1121,6 +1140,34 @@ export const UI_HTML = `<!doctype html>
   function dayStamp(ts) {
     if (!ts) return "—";
     return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  }
+
+  /**
+   * The UTC date a bucket key names, as "Dec 6".
+   *
+   * A bucket is a UTC day or week, and its key is that date: "2026-12-06".
+   * The key is printed as a UTC date on purpose. Rendering the bucket's start
+   * in the reader's own timezone would print midnight UTC as the day before,
+   * so the axis would disagree with the bucket table right below it.
+   */
+  function utcDayLabel(key) {
+    if (!key) return "—";
+    var d = new Date(key + "T00:00:00Z");
+    if (isNaN(d.getTime())) return key;
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  }
+
+  /**
+   * The date an axis label names.
+   *
+   * A bucket prints its own UTC date. A session prints the local date of the
+   * moment it was first observed, which is a real instant and not a bucket
+   * edge.
+   */
+  function axisDate(point) {
+    if (!point) return "—";
+    if (point.bucketKey) return utcDayLabel(point.bucketKey);
+    return dayStamp(point.firstObservedAt);
   }
 
   /**
@@ -1298,10 +1345,12 @@ export const UI_HTML = `<!doctype html>
     // SVG: an explainer is a <button>, and a button cannot live inside an
     // SVG <text> — the browser drops it and the label disappears.
     if (points.length) {
+      // The label names the point's own date: a bucket's UTC date, or the
+      // local date of a session's first-observed moment.
       svg += '<text class="axis" x="' + CHART_PAD_L + '" y="' + (CHART_H - 6) + '" text-anchor="start">' +
-        esc(dayStamp(first)) + '</text>';
+        esc(axisDate(points[0])) + '</text>';
       svg += '<text class="axis" x="' + (CHART_PAD_L + innerW) + '" y="' + (CHART_H - 6) +
-        '" text-anchor="end">' + esc(dayStamp(last)) + '</text>';
+        '" text-anchor="end">' + esc(axisDate(points[points.length - 1])) + '</text>';
     }
 
     // The marker line: the user's declared boundary, drawn where it falls.
@@ -1737,13 +1786,15 @@ export const UI_HTML = `<!doctype html>
    *
    * The bucket's cost is a mean over the sessions whose cost is resolved, so
    * the table says how many sessions it covers and how many were left out
-   * because their cost was unresolved.
+   * because their cost was unresolved. The last column counts the sessions of
+   * this bucket that were left out because they are incomplete: that count
+   * belongs to the bucket, not to the whole project.
    */
   function renderBucketsTable(buckets) {
     if (!buckets.length) return "";
     var html = '<h2>Buckets</h2><div class="tablewrap"><table class="mpt">' +
       '<tr><th>bucket</th><th>sessions</th><th>mean cost</th><th>turn tokens</th>' +
-      '<th>cached</th><th>bombs</th><th>excluded</th></tr>';
+      '<th>cached</th><th>bombs</th><th>cost excluded</th><th>incomplete</th></tr>';
     buckets.forEach(function (b) {
       var t = b.tokens || {};
       var tokens = t.totalTurnTokens != null
@@ -1751,13 +1802,14 @@ export const UI_HTML = `<!doctype html>
         : (t.columnBackedTurnTokens != null
           ? fmt(t.columnBackedTurnTokens) + " +" + t.cacheWriteMissingTurns + " missing"
           : "—");
-      html += '<tr><td class="left">' + esc(b.bucketKey) + '</td>' +
+      html += '<tr><td class="left" title="' + esc(b.bucketKey) + '">' + esc(utcDayLabel(b.bucketKey)) + '</td>' +
         '<td>' + esc(b.sessionCount) + '</td>' +
         '<td>' + esc(b.meanTotalCost == null ? "—" : fmt$(b.meanTotalCost)) + '</td>' +
         '<td>' + esc(tokens) + '</td>' +
         '<td>' + esc(b.cachedInputRatio == null ? "—" : (b.cachedInputRatio * 100).toFixed(1) + "%") + '</td>' +
         '<td>' + esc(b.smells ? b.smells.contextBombs : 0) + '</td>' +
-        '<td>' + esc(b.excludedCostSessions || 0) + '</td></tr>';
+        '<td>' + esc(b.excludedCostSessions || 0) + '</td>' +
+        '<td>' + esc(b.excludedIncompleteSessions || 0) + '</td></tr>';
     });
     html += "</table></div>";
     return html;

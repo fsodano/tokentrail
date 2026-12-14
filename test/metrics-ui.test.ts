@@ -51,8 +51,48 @@ function embeddedCopyMap(): Record<string, { label: string; tooltip: string; exp
   throw new Error(`unbalanced braces in ${name}`)
 }
 
+/**
+ * The date an axis label names.
+ *
+ * A bucket prints its own UTC date. A session prints the local date of the
+ * moment it was first observed, which is a real instant and not a bucket
+ * edge.
+ */
+function axisDateIn(tz: string, point: unknown): string {
+  const src = [
+    extractFunction("utcDayLabel"),
+    extractFunction("axisDate"),
+    `function dayStamp(ts) { return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "numeric" }); }`,
+  ].join("\n")
+  const fn = new Function("point", `process.env.TZ = ${JSON.stringify(tz)};\n${src}\nreturn axisDate(point);`)
+  return fn(point) as string
+}
+
 /** What the inline router returns: a view kind and, for some views, its id. */
 type Route = { kind: string; id?: string; key?: string }
+
+/**
+ * Run the page's per-step composition chart against a synthetic session.
+ *
+ * The chart is one function inside the inline script, so it is cut out by
+ * name and run with the few helpers it needs. The step count is the argument:
+ * the cap has to hold for the longest session in the database, not only for
+ * a short one.
+ */
+function flameFor(steps: number): string {
+  const src = [
+    extractFunction("flameSvg"),
+    `function esc(s) { return s == null ? "" : String(s); }`,
+    `function fmt(n) { return Math.round(n).toLocaleString("en-US"); }`,
+    `function expl(key, html) { return html; }`,
+  ].join("\n")
+  const fn = new Function("a", `${src}\nreturn flameSvg(a);`)
+  const turns = Array.from({ length: steps }, () => ({
+    tokens: { input: 100, cacheRead: 1000, output: 10, reasoning: 5 },
+  }))
+  const a = { session: { parentID: undefined }, delta: { segments: [{ turns }] } }
+  return fn(a) as string
+}
 
 type Harness = {
   calls: string[]
@@ -338,6 +378,25 @@ describe("the metrics view keeps the promises the proposal makes", () => {
     expect(UI_HTML).toContain("var timeAxis = opts.timeAxis === true;")
   })
 
+  test("the bucket axis label is the bucket's UTC date, not the reader's local date", () => {
+    // The defect: the axis label rendered the bucket's start (midnight UTC)
+    // in the reader's own timezone, so it printed the day before the bucket
+    // the table right below it lists.
+    const bucket = { bucketKey: "2026-12-06", firstObservedAt: Date.UTC(2026, 11, 6) }
+    // Buenos Aires is UTC-3: midnight UTC is the previous day there.
+    expect(axisDateIn("America/Buenos_Aires", bucket)).toBe("Dec 6")
+    expect(axisDateIn("Asia/Tokyo", bucket)).toBe("Dec 6")
+    expect(axisDateIn("UTC", bucket)).toBe("Dec 6")
+  })
+
+  test("a session's axis label is still the local date of its first observation", () => {
+    // A session's first-observed moment is a real instant, not a bucket
+    // edge, so it keeps the local rendering.
+    const session = { firstObservedAt: Date.UTC(2026, 11, 6, 15, 0, 0) }
+    expect(axisDateIn("America/Buenos_Aires", session)).toBe("Dec 6")
+    expect(axisDateIn("UTC", session)).toBe("Dec 6")
+  })
+
   test("a bucket is drawn with the session charts, under the same measure names", () => {
     // The server sends the bucket's measures under their own names. The page
     // reshapes them, so one chart draws both granularities.
@@ -402,8 +461,30 @@ describe("the metrics view keeps the promises the proposal makes", () => {
   })
 
   test("the flame chart's height is capped, so a long session stays readable", () => {
-    expect(UI_HTML).toContain("var maxInnerH = 520;")
-    expect(UI_HTML).toContain("var rowH = Math.min(11, maxInnerH / steps.length);")
+    // The cap has to hold for the longest session in the database, not just
+    // for a short one. The chart is run here against a synthetic session
+    // with 4,591 steps: the one the review measured.
+    const svg = flameFor(4591)
+    const viewBox = svg.match(/viewBox="0 0 (\d+) (\d+)"/)
+    expect(viewBox).not.toBeNull()
+    const height = Number(viewBox![2])
+    // The drawing area is 520 units and the padding is 30: the height cannot
+    // grow with the step count.
+    expect(height).toBeLessThanOrEqual(550)
+    // And the bands it draws stay countable: at most three parts per step.
+    const rects = svg.match(/<rect /g) ?? []
+    expect(rects.length).toBeLessThanOrEqual(3 * 200)
+    // The steps the chart leaves out are counted, never dropped silently.
+    expect(svg).toContain("4,391 earlier steps not drawn")
+  })
+
+  test("a short session draws every step", () => {
+    const svg = flameFor(12)
+    expect(svg).toContain("viewBox=\"0 0 520 ")
+    // No step is left out, so no note.
+    expect(svg).not.toContain("not drawn")
+    // One band per step, split into the three parts.
+    expect((svg.match(/<rect /g) ?? []).length).toBe(36)
   })
 
   test("the metrics view is reachable from the across-sessions page", () => {

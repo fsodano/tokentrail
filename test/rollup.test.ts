@@ -105,6 +105,53 @@ describe("the rollup rules", () => {
     expect(series[0]?.excludedIncompleteSessions).toBe(1)
   })
 
+  test("the excluded count is the bucket's own, not the scope's", () => {
+    // The defect: every bucket carried the scope-wide count of the
+    // incomplete sessions, so a bucket that left out nothing still reported
+    // the project's incomplete sessions.
+    const day1 = Date.UTC(2026, 0, 5, 10, 0, 0)
+    const day2 = Date.UTC(2026, 0, 6, 10, 0, 0)
+    const series = rollupSeries({
+      granularity: "day",
+      snapshots: [
+        snapshot({ sessionID: "a", firstObservedAt: day1 }),
+        snapshot({ sessionID: "b", firstObservedAt: day2 }),
+        // two incomplete sessions, both first observed on the second day
+        snapshot({ sessionID: "c", firstObservedAt: day2, isComplete: false }),
+        snapshot({ sessionID: "d", firstObservedAt: day2, isComplete: false }),
+      ],
+      trapsBySession: new Map(),
+      pairsBySession: new Map(),
+    })
+    expect(series).toHaveLength(2)
+    // The first day left nothing out.
+    expect(series[0]?.bucketKey).toBe("2026-01-05")
+    expect(series[0]?.excludedIncompleteSessions).toBe(0)
+    // The second day left out its own two.
+    expect(series[1]?.bucketKey).toBe("2026-01-06")
+    expect(series[1]?.excludedIncompleteSessions).toBe(2)
+  })
+
+  test("an incomplete session is counted in the bucket its time falls into", () => {
+    // The count follows the session's own first-observed time, not the
+    // order the sessions were read in.
+    const series = rollupSeries({
+      granularity: "week",
+      snapshots: [
+        snapshot({ sessionID: "a", firstObservedAt: Date.UTC(2026, 0, 5, 10) }),
+        snapshot({ sessionID: "b", firstObservedAt: Date.UTC(2026, 0, 12, 10) }),
+        snapshot({ sessionID: "c", firstObservedAt: Date.UTC(2026, 0, 13, 10), isComplete: false }),
+      ],
+      trapsBySession: new Map(),
+      pairsBySession: new Map(),
+    })
+    expect(series).toHaveLength(2)
+    expect(series[0]?.bucketKey).toBe("2026-01-05")
+    expect(series[0]?.excludedIncompleteSessions).toBe(0)
+    expect(series[1]?.bucketKey).toBe("2026-01-12")
+    expect(series[1]?.excludedIncompleteSessions).toBe(1)
+  })
+
   test("the cost mean leaves out the sessions whose cost is unresolved", () => {
     const series = rollupSeries({
       granularity: "day",

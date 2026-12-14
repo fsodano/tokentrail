@@ -180,12 +180,12 @@ export type RollupInputs = {
  * The buckets of a scope, one per day or week that holds a session.
  *
  * Only complete snapshots make a bucket: an incomplete session has no known
- * end, so its measures would change. The excluded count says how many were
- * left out, so a reader can see that a bucket is not the whole history.
+ * end, so its measures would change. The count of the sessions left out is
+ * the bucket's own: an incomplete session is left out of the bucket its
+ * first-observed time falls into, and it is counted there.
  */
 export function rollupSeries(inputs: RollupInputs): RollupPoint[] {
   const complete = inputs.snapshots.filter((s) => s.isComplete)
-  const excludedIncomplete = inputs.snapshots.length - complete.length
 
   const buckets = new Map<string, RollupBucket>()
   const byBucket = new Map<string, MetricSnapshot[]>()
@@ -197,11 +197,22 @@ export function rollupSeries(inputs: RollupInputs): RollupPoint[] {
     byBucket.set(bucket.key, list)
   }
 
+  // The incomplete sessions, counted in the bucket they fall into. The count
+  // is the bucket's own: a reader of one bucket wants to know how many
+  // sessions of that bucket were left out, not how many the whole project
+  // has.
+  const incompleteByBucket = new Map<string, number>()
+  for (const snapshot of inputs.snapshots) {
+    if (snapshot.isComplete) continue
+    const key = bucketFor(snapshot.firstObservedAt, inputs.granularity).key
+    incompleteByBucket.set(key, (incompleteByBucket.get(key) ?? 0) + 1)
+  }
+
   const keys = [...buckets.keys()].sort()
   return keys.map((key) => {
     const bucket = buckets.get(key)!
     const snapshots = byBucket.get(key) ?? []
-    return rollupPoint(bucket, snapshots, inputs, excludedIncomplete)
+    return rollupPoint(bucket, snapshots, inputs, incompleteByBucket.get(key) ?? 0)
   })
 }
 
